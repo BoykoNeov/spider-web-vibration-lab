@@ -56,6 +56,10 @@
   #status{color:var(--acc);min-height:20px;font-size:13.5px}
   .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--mut);font-size:12.5px;margin-top:6px}
   .dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px;margin-right:5px}
+  #tip{position:fixed;z-index:50;max-width:290px;background:#1c2735;color:var(--ink);
+    border:1px solid var(--line);border-radius:9px;padding:8px 11px;font-size:13px;line-height:1.4;
+    box-shadow:0 8px 24px rgba(0,0,0,.5);pointer-events:none;opacity:0;transition:opacity .15s}
+  #tip.on{opacity:1}
 </style>
 </head>
 <body>
@@ -592,6 +596,84 @@ loadWasm().then(() => {
   rebuild();
   requestAnimationFrame(frame);
 }).catch(e => { $("status").textContent = "WebAssembly failed to load: " + e; });
+
+// --- hold-to-explain tooltips: hover (or long-press) ~0.9 s over an item
+const TIPS = {
+  web: "The web. Thread colour = tension (warm = overloaded), amber glow + offset = transverse oscillation. Click anywhere to drop the source there.",
+  slowmo: "Slow motion: simulated time runs this many times slower than real time, so wave propagation becomes visible.",
+  motionx: "Visual exaggeration of transverse thread displacement. Physics is unchanged; ×1 is near true scale (oscillations are millimetres).",
+  mass: "Prey mass attached to the web. Heavier prey sags the web more and couples more strongly to the threads.",
+  freq: "Struggle / buzz frequency. Wing buzz is ~100–250 Hz; struggling prey is slower and burst-gated.",
+  force: "Struggle force amplitude. Radial prestress is 0.3 mN — forces near or above that are strongly nonlinear and can break threads.",
+  tension: "Radial thread prestress. Transverse wave speed is sqrt(T/μ): tighter web, faster signals.",
+  emod: "Dragline silk stiffness (Young's modulus). Sets the longitudinal wave speed sqrt(E/ρ) — the fast tension signal.",
+  hum: "Humidity: dragline supercontracts when wet, losing stiffness and tension. Longitudinal signals slow dramatically.",
+  zeta: "Capture-spiral damping ratio. The gluey spiral is the web's shock absorber; high damping localises vibration.",
+  radials: "Number of radial threads. More radials = finer angular sampling for the legs, slower simulation.",
+  radius: "Capture-area radius of the web.",
+  gravity: "Vertical web under gravity. Sag couples transverse motion into tension fluctuations — without it the localisation cue largely vanishes.",
+  sector: "Zygiella-style free sector: a wedge with no capture spiral, where the signal thread runs to the retreat.",
+  showest: "Show the estimator's guessed prey position (blue ring) and direction ray.",
+  signal: "Spider waits in a retreat off the web, legs on one signal thread. Amplitude and frequency arrive, direction does not — compare the estimate.",
+  failure: "Nonlinear silk, thread breaking and fatigue, and prey escape. Strong prey saws through the capture spiral and tears free.",
+  sound: "Sonify the leg signals: pitch = spectrum peak, loudness = leg envelope, stereo pan = estimated direction. Thread breaks snap.",
+  estmode: "Dipole = Mortimer amplitude-comparison cues. Template = match the full 8-leg pattern against a measured library. Fused = both, confidence-weighted.",
+  rebuild: "Rebuild the web with the current silk/geometry parameters (calibration and templates are kept).",
+  cut: "Cut the radial thread pointing at the prey. Watch the estimate degrade — real spiders still localise, worse.",
+  heal: "Restore all threads, reset motion, damage and escape progress.",
+  calib: "Measure the transverse/longitudinal amplitude ratio at known distances in 4 sectors; the estimator inverts it for distance.",
+  templates: "Measure the full 8-leg amplitude pattern at 48 known positions for template-matching estimation on this web.",
+  sweep: "Test the estimator on a grid of true prey positions. Dots are coloured by direction error; medians appear in the status line.",
+  spec: "Leg-tension spectrum: struggle/buzz frequency peaks here; wind is low-frequency, rain is broadband.",
+  legs: "RMS tension fluctuation in each of the eight leg threads — the raw sensor pattern the estimator reads.",
+};
+const SCEN_TIPS = {
+  1: "Prey struggling in bursts: broadband force + attached mass + impact. The classic localisation problem.",
+  2: "Wing buzz: continuous high-frequency vibration, like a trapped bee or fly.",
+  3: "Mate plucking at the web edge: periodic impulses a female must not mistake for prey.",
+  4: "Wind: distributed low-frequency forcing. The spider must ignore it — watch confidence collapse.",
+  5: "Rain: random droplet impulses across the web.",
+  6: "Single pluck: one impulse — watch transverse and longitudinal wavefronts race to the hub.",
+  0: "No source: the web settles to its gravity-sagged equilibrium.",
+};
+(function initTips() {
+  const tip = document.createElement("div");
+  tip.id = "tip";
+  document.body.appendChild(tip);
+  let timer = null, current = null;
+  function show(el, text) {
+    tip.textContent = text;
+    const r = el.getBoundingClientRect();
+    tip.style.left = Math.min(window.innerWidth - 300, Math.max(8, r.left)) + "px";
+    tip.style.top = (r.bottom + 8) + "px";
+    tip.classList.add("on");
+    const tr = tip.getBoundingClientRect();
+    if (tr.bottom > window.innerHeight - 8)
+      tip.style.top = Math.max(8, r.top - tr.height - 8) + "px";
+  }
+  function hide() { tip.classList.remove("on"); current = null; clearTimeout(timer); }
+  function bind(el, text) {
+    if (!el || !text) return;
+    el.addEventListener("pointerenter", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { current = el; show(el, text); }, 900);
+    });
+    el.addEventListener("pointerleave", hide);
+    el.addEventListener("pointerdown", () => { if (current !== el) hide(); });
+  }
+  for (const [id, text] of Object.entries(TIPS)) {
+    const el = document.getElementById(id);
+    bind(el, text);
+    // also bind the label of a slider/toggle row, where people actually hover
+    const row = el && el.closest(".ctl, .chk label");
+    if (row && row !== el) bind(row, text);
+  }
+  document.querySelectorAll("#scenarios button").forEach(btn =>
+    bind(btn, SCEN_TIPS[btn.dataset.k]));
+  document.querySelectorAll(".stats > div").forEach(el =>
+    bind(el, "Live estimator readout. Angles are shown in [0°, 360°); direction/distance error compare the estimate with the true source position."));
+})();
+
 </script>
 </body>
 </html>
