@@ -1,0 +1,26 @@
+[package]
+name = "spiderweb"
+version = "0.2.0"
+edition = "2021"
+description = "Spider-web vibration lab: orb web as a sensor network, prey localization from thread tension. One zero-crate Rust core for desktop (Windows) and browser (WASM)."
+license = "MIT"
+
+[lib]
+name = "spiderweb"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "spiderweb"
+path = "src/main.rs"
+
+[[bin]]
+name = "spiderweb-gui"
+path = "src/bin/spiderweb-gui.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
