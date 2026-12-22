@@ -60,3 +60,49 @@
   follows the leg-tension spectrum peak (×4 into audibility), loudness the
   leg envelope, stereo pan the estimated direction; thread breaks snap.
   What you hear is what the spider knows, including its mistakes.
+- **D15 — Hunt game is a behavioural layer over the estimator, never over
+  ground truth.** State machine listen (0.18 s integrating estimate()) →
+  turn (6 rad/s) → run (0.35 m/s) to the estimated point. The true prey
+  position is read only to score grab (within 30 mm) vs miss; the prey
+  escape progress is the timer. The spider's visual position moves, but
+  web physics / leg sensors stay at the hub (or retreat) — a documented
+  simplification: a real spider's legs leave the hub, changing the sensor
+  geometry mid-run. In signal-thread mode the same machine runs from the
+  retreat on a direction estimate that carries no information, which is
+  the point of the comparison.
+- **D16 — Geometry optimisation scores dipole error vs total silk
+  length, templates excluded.** The shipped template library was measured
+  on the default web; using it to score other geometries would rig the
+  sweep. Every geometry (including the default) is scored with the
+  dipole estimator on the same coarse 8-position grid, cost is total
+  built thread length with the radial/spiral split reported, and the
+  reading is the Pareto front, not a single "optimal" web.
+- **D17 — Classification is interpretable rules, no ML.** Features are
+  named physical quantities of the leg-tension history (spectrum peak /
+  centroid / bandwidth, low/high band fractions, burstiness, crest,
+  dipole confidence); thresholds are set from the measured feature table
+  (`spiderweb classify --verbose`) and every wrong answer can be traced
+  to the feature that misled it. Confidence is a rule score, not a
+  calibrated probability.
+- **D18 — Scenario state is one validated object for hash, JSON and UI.**
+  Share links encode it in the URL hash, save/load uses versioned JSON
+  (`spiderweb-scenario` v1); both paths validate every field and range
+  before touching any control, so a bad link/file leaves the running
+  state unchanged.
+- **D19 — Guided tour outlines real sections, text names real
+  features.** Seven steps (scenarios, web, estimate, sensors/spectrum,
+  hunt, web & silk, experiments), Back/Next/Close with counter and
+  keyboard support; no separate tour-only state.
+- **D20 — Glue microstructure is a standard linear solid in the capture
+  spiral, default on.** Equilibrium flagelliform spring in parallel with
+  a Maxwell arm (k_g = 15× spiral stiffness, relaxation τ = 0.6 ms,
+  exact exponential integration — explicit Euler on the arm is unstable
+  coupled to the light inner-ring nodes). Static equilibrium is
+  unchanged (the arm relaxes to zero), dynamic stiffness/loss are
+  frequency-dependent. Parameters are order-of-magnitude
+  phenomenological values, not measured constants: aggregate-glue
+  rheology at these scales is not pinned down in the literature we used.
+  Default on because it is the more physical spiral and the estimator
+  shift at the standard prey is small (see PHYSICS.md); the shipped
+  calibration/templates were regenerated with it on, and the toggle
+  recovers the v0.2 spiral exactly.

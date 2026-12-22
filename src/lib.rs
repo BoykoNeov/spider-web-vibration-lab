@@ -45,6 +45,7 @@ pub struct Params {
     pub sensor_ring: usize,   // ring whose outgoing radial segment legs read
     pub signal_thread: bool,  // Zygiella retreat: spider off-hub on a signal thread
     pub failure: bool,        // nonlinear silk + thread breaking / fatigue
+    pub glue: bool,           // glue-droplet viscoelastic spiral microstructure
 }
 
 impl Default for Params {
@@ -72,6 +73,7 @@ impl Default for Params {
             sensor_ring: 2,
             signal_thread: false,
             failure: true,
+            glue: true,
         }
     }
 }
@@ -164,6 +166,7 @@ pub struct Spring {
     pub base_strain: f64, // equilibrium strain after settle (fatigue reference)
     pub radial_idx: i32, // which radial (for Radial springs), else -1
     pub ring_idx: i32,   // inner ring index of the segment
+    pub glue_force: f64, // Maxwell-arm force in capture spiral [N] (D20)
 }
 
 #[derive(Clone, Debug)]
@@ -174,6 +177,41 @@ pub struct Template {
 }
 
 include!("templates_default.rs");
+
+/// Turn-and-run hunt behaviour (D15). Decisions use ONLY estimate()
+/// output accumulated during the listen phase; ground-truth prey position
+/// is read solely to score grab vs miss, never to steer.
+#[derive(Clone, Copy, Debug)]
+pub struct Hunt {
+    pub state: u8, // 0 idle, 1 listen, 2 turn, 3 run, 4 grabbed, 5 missed
+    pub x: f64,
+    pub y: f64,
+    pub heading: f64,
+    pub target_theta: f64,
+    pub target_r: f64,
+    pub conf: f64,
+    pub outcome: u8, // 0 none, 1 grab, 2 miss, 3 prey escaped first
+    pub attempts: u32,
+    pub successes: u32,
+    timer: f64,
+    acc_sx: f64,
+    acc_sy: f64,
+    acc_sr: f64,
+    acc_sw: f64,
+    acc_conf: f64,
+}
+
+impl Default for Hunt {
+    fn default() -> Self {
+        Hunt {
+            state: 0, x: 0.0, y: 0.0, heading: -PI / 2.0,
+            target_theta: 0.0, target_r: 0.0, conf: 0.0, outcome: 0,
+            attempts: 0, successes: 0,
+            timer: 0.0, acc_sx: 0.0, acc_sy: 0.0, acc_sr: 0.0,
+            acc_sw: 0.0, acc_conf: 0.0,
+        }
+    }
+}
 
 pub struct Sim {
     pub p: Params,
@@ -200,6 +238,15 @@ pub struct Sim {
     pub env_trans: [f64; 8],  // leaky RMS envelope of transverse disp.
     // hub signal history for spectrum (sampled ~1 kHz)
     pub hub_hist: Vec<f64>,
+    /// Per-leg AC delta-tension history [uN], same 1 kHz cadence: the
+    /// classifier reads the strongest leg (a fixed front leg can sit in a
+    /// node of the pattern and see almost nothing).
+    pub leg_hist: Vec<[f64; 8]>,
+    /// Per-leg transverse displacement history [um] (AC, mean removed):
+    /// the classifier's signal — delta-tension history is dominated by
+    /// quasi-static sag drift, transverse displacement carries the
+    /// source frequency.
+    pub trans_hist: Vec<[f64; 8]>,
     hist_acc: f64,
     hist_n: usize,
     // estimator calibration: (r, ratio trans/long) pairs, ratio falling in r
@@ -212,6 +259,7 @@ pub struct Sim {
     pub broken_count: usize,
     pub escape_progress: f64,
     pub escaped: bool,
+    pub hunt: Hunt,
     damage: Vec<f64>,
     wind_phase: [f64; 4],
     force_buf: Vec<[f64; 3]>,
@@ -295,6 +343,7 @@ impl Sim {
                 alive: true,
                 base_strain: 0.0,
                 radial_idx, ring_idx,
+                glue_force: 0.0,
             });
         };
         // radial segments: hub -> ring0 -> ... -> frame
@@ -440,6 +489,8 @@ impl Sim {
             env_long: [0.0; 8],
             env_trans: [0.0; 8],
             hub_hist: vec![0.0; 1024],
+            leg_hist: vec![[0.0; 8]; 1024],
+            trans_hist: vec![[0.0; 8]; 1024],
             hist_acc: 0.0,
             hist_n: 0,
             calib: default_calib(),
@@ -451,6 +502,7 @@ impl Sim {
             broken_count: 0,
             escape_progress: 0.0,
             escaped: false,
+            hunt: Hunt::default(),
             damage: Vec::new(),
             wind_phase: [0.0, 1.7, 3.9, 5.3],
             force_buf: vec![[0.0; 3]; n],
@@ -498,6 +550,10 @@ impl Sim {
     }
 
     pub fn reset(&mut self) {
+        self.hunt.state = 0;
+        self.hunt.outcome = 0;
+        self.hunt.x = self.home[self.spider_node][0];
+        self.hunt.y = self.home[self.spider_node][1];
         self.broken_count = 0;
         self.escape_progress = 0.0;
         self.escaped = false;
@@ -512,6 +568,13 @@ impl Sim {
         for h in &mut self.hub_hist {
             *h = 0.0;
         }
+        for h in &mut self.leg_hist {
+            *h = [0.0; 8];
+        }
+        for h in &mut self.trans_hist {
+            *h = [0.0; 8];
+        }
+        self.hist_n = 0;
     }
 
     /// Attach (or move) the source; adds its mass to nearby nodes and
@@ -594,6 +657,11 @@ impl Sim {
         for d in &mut self.damage { *d = 0.0; }
     }
 
+    /// Reseed stochastic sources (rain) for reproducible experiments.
+    pub fn reseed(&mut self, seed: u64) {
+        self.rng = seed | 1;
+    }
+
     fn source_force(&mut self, t: f64) -> [f64; 3] {
         let s = &self.source;
         match s.kind {
@@ -631,6 +699,7 @@ impl Sim {
         }
         self.update_sensors(duration);
         self.update_escape(duration);
+        self.update_hunt(duration);
     }
 
     /// Prey escape: struggle work plus broken capture threads near the prey
@@ -670,6 +739,191 @@ impl Sim {
         }
     }
 
+    // ------------------------------------------------------------ hunt game
+
+    /// Start a turn-and-run hunt (D15). The spider listens, turns toward
+    /// the ESTIMATED direction and runs to the ESTIMATED point. It never
+    /// reads the true source position to decide anything; ground truth is
+    /// used only at the end to score grab vs miss. The prey escape
+    /// progress is the timer: if it reaches 1 first, the hunt fails.
+    /// Returns false if there is no point source to hunt.
+    pub fn start_hunt(&mut self) -> bool {
+        if !matches!(self.source.kind,
+            SourceKind::Prey | SourceKind::Buzz | SourceKind::Mate)
+        {
+            return false;
+        }
+        let (sx, sy) = (self.home[self.spider_node][0], self.home[self.spider_node][1]);
+        self.hunt = Hunt {
+            state: 1,
+            x: sx,
+            y: sy,
+            heading: if self.p.signal_thread { PI } else { -PI / 2.0 },
+            attempts: self.hunt.attempts + 1,
+            successes: self.hunt.successes,
+            ..Hunt::default()
+        };
+        true
+    }
+
+    pub fn reset_hunt(&mut self) {
+        let (attempts, successes) = (self.hunt.attempts, self.hunt.successes);
+        self.hunt = Hunt {
+            x: self.home[self.spider_node][0],
+            y: self.home[self.spider_node][1],
+            attempts,
+            successes,
+            ..Hunt::default()
+        };
+    }
+
+    fn update_hunt(&mut self, dt: f64) {
+        if self.hunt.state == 0 || self.hunt.state >= 4 {
+            return;
+        }
+        self.hunt.timer += dt;
+        if self.escaped {
+            self.hunt.state = 5;
+            self.hunt.outcome = 3;
+            return;
+        }
+        if self.hunt.timer > 4.0 {
+            self.hunt.state = 5;
+            self.hunt.outcome = 2;
+            return;
+        }
+        match self.hunt.state {
+            1 => {
+                // listen: integrate the estimator output only
+                let (theta, r, conf, _) = self.estimate();
+                let w = conf.max(0.02);
+                self.hunt.acc_sx += w * theta.cos();
+                self.hunt.acc_sy += w * theta.sin();
+                self.hunt.acc_sr += w * r;
+                self.hunt.acc_sw += w;
+                self.hunt.acc_conf += conf * dt;
+                if self.hunt.timer >= 0.18 {
+                    self.hunt.target_theta =
+                        self.hunt.acc_sy.atan2(self.hunt.acc_sx);
+                    self.hunt.target_r = (self.hunt.acc_sr
+                        / self.hunt.acc_sw.max(1e-12))
+                        .clamp(0.02, self.p.radius * 1.05);
+                    self.hunt.conf = self.hunt.acc_conf / self.hunt.timer;
+                    self.hunt.state = 2;
+                }
+            }
+            2 => {
+                // turn toward the estimated point at finite turn speed
+                let tx = self.hunt.target_r * self.hunt.target_theta.cos();
+                let ty = self.hunt.target_r * self.hunt.target_theta.sin();
+                let desired = (ty - self.hunt.y).atan2(tx - self.hunt.x);
+                let mut diff = (desired - self.hunt.heading) % (2.0 * PI);
+                if diff > PI { diff -= 2.0 * PI; }
+                if diff < -PI { diff += 2.0 * PI; }
+                let rate = 6.0; // rad/s
+                if diff.abs() <= rate * dt {
+                    self.hunt.heading = desired;
+                    self.hunt.state = 3;
+                } else {
+                    self.hunt.heading += diff.signum() * rate * dt;
+                }
+            }
+            3 => {
+                // run to the estimated point at finite speed
+                let tx = self.hunt.target_r * self.hunt.target_theta.cos();
+                let ty = self.hunt.target_r * self.hunt.target_theta.sin();
+                let dx = tx - self.hunt.x;
+                let dy = ty - self.hunt.y;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let speed = 0.35; // m/s
+                let step = speed * dt;
+                if dist <= step {
+                    self.hunt.x = tx;
+                    self.hunt.y = ty;
+                } else {
+                    self.hunt.x += dx / dist * step;
+                    self.hunt.y += dy / dist * step;
+                }
+                // scoring only: did the spider reach the true prey?
+                let grab_r = 0.030;
+                let pd = ((self.hunt.x - self.source.x).powi(2)
+                    + (self.hunt.y - self.source.y).powi(2))
+                .sqrt();
+                if pd <= grab_r {
+                    self.hunt.state = 4;
+                    self.hunt.outcome = 1;
+                    self.hunt.successes += 1;
+                    // captured: prey stops struggling
+                    let mut src = self.source;
+                    src.kind = SourceKind::None;
+                    src.mass = 0.0;
+                    self.set_source(src);
+                } else if dist <= step {
+                    self.hunt.state = 5;
+                    self.hunt.outcome = 2;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // -------------------------------------------------------- classification
+
+    /// Classify the current leg signal (D17): interpretable spectral /
+    /// envelope features of the leg-tension history + rule-based decision.
+    pub fn hist_n(&self) -> usize { self.hist_n }
+    pub fn leg_hist_stats(&self, leg: usize) -> (f64, f64) {
+        let cap = self.leg_hist.len();
+        let m = self.hist_n.min(512);
+        let mut acc = 0.0;
+        let mut mx = 0.0f64;
+        for i in 0..m {
+            let v = self.trans_hist[(self.hist_n - m + i) % cap][leg];
+            acc += v * v;
+            mx = mx.max(v.abs());
+        }
+        ((acc / m.max(1) as f64).sqrt(), mx)
+    }
+
+    pub fn classify(&self) -> Classification {
+        let cap = self.hub_hist.len();
+        let n = self.hist_n.min(cap);
+        if n < 128 {
+            return Classification {
+                kind_id: 0,
+                name: "silence",
+                confidence: 0.30,
+                features: ClassFeatures::default(),
+            };
+        }
+        // most recent 512 ms only: the full history includes the source
+        // placement transient, whose step dominates every spectrum.
+        // Strongest leg channel: a fixed leg can sit in a pattern node.
+        let m = n.min(512);
+        let mut best_leg = 0usize;
+        let mut best_rms = -1.0f64;
+        for leg in 0..8 {
+            let rms = (0..m)
+                .map(|i| self.trans_hist[(self.hist_n - m + i) % cap][leg].powi(2))
+                .sum::<f64>()
+                / m as f64;
+            if rms > best_rms {
+                best_rms = rms;
+                best_leg = leg;
+            }
+        }
+        let mut x = vec![0.0; m];
+        let mut xl = vec![0.0; m];
+        for i in 0..m {
+            x[i] = self.trans_hist[(self.hist_n - m + i) % cap][best_leg];
+            xl[i] = self.leg_hist[(self.hist_n - m + i) % cap][best_leg];
+        }
+        let env_un = (0..8).map(|l| self.env_long[l].sqrt()).sum::<f64>() / 8.0 * 1e6;
+        let env_trans_um = (0..8).map(|l| self.env_trans[l].sqrt()).sum::<f64>() / 8.0 * 1e6;
+        classify_signal(&x, &xl, env_un, env_trans_um)
+    }
+
+
     fn step_raw(&mut self, dt: f64) {
         let t = self.time;
         for f in &mut self.force_buf { *f = [0.0; 3]; }
@@ -679,6 +933,7 @@ impl Sim {
         // springs: nonlinear (geometric stiffness from prestress included)
         let mut newly_broken = 0usize;
         let failure_on = self.p.failure;
+        let glue_on = self.p.glue;
         let mut damage = std::mem::take(&mut self.damage);
         for (si, s) in self.springs.iter_mut().enumerate() {
             if !s.alive {
@@ -721,7 +976,18 @@ impl Sim {
                     }
                 }
             }
-            s.tension = tension;
+            // Glue-droplet microstructure (D20): capture spiral is a
+            // standard linear solid — equilibrium flagelliform spring in
+            // parallel with a Maxwell arm (spring k_g in series with a
+            // dashpot, relaxation tau). Dynamic stiffness and loss are
+            // frequency-dependent; static equilibrium is unchanged because
+            // the arm relaxes to zero force at rest.
+            let glue_f = if glue_on && s.kind == SpringKind::Spiral {
+                s.glue_force
+            } else {
+                0.0
+            };
+            s.tension = tension + glue_f;
             let va = unsafe { *self.vel.get_unchecked(s.a) };
             let vb = unsafe { *self.vel.get_unchecked(s.b) };
             let inv = 1.0 / len;
@@ -730,7 +996,22 @@ impl Sim {
             let uz = dz * inv;
             // axial dashpot on relative velocity along the thread
             let vrel_ax = (vb[0] - va[0]) * ux + (vb[1] - va[1]) * uy + (vb[2] - va[2]) * uz;
-            let f_ax = tension + s.damp * vrel_ax;
+            let f_ax = s.tension + s.damp * vrel_ax;
+            if glue_on && s.kind == SpringKind::Spiral {
+                // dg/dt = k_g * extension_rate - g/tau
+                // k_g = 15x spiral stiffness, tau = 0.6 ms (corner ~265 Hz,
+                // so in the 10-250 Hz signal band the arm is mostly viscous
+                // loss growing with frequency, with modest stiffening):
+                // order-of-magnitude phenomenological values, see PHYSICS.md
+                let k_g = 15.0 * s.k;
+                let tau = 0.6e-3;
+                // exact exponential step for constant extension rate over
+                // dt (explicit Euler on the arm is unstable at dt ~ tau/200
+                // coupled to the light inner-ring nodes)
+                let decay = (-dt / tau).exp();
+                s.glue_force = s.glue_force * decay
+                    + k_g * tau * vrel_ax * (1.0 - decay);
+            }
             let fx = f_ax * ux;
             let fy = f_ax * uy;
             let fz = f_ax * uz;
@@ -836,6 +1117,15 @@ impl Sim {
             let v = (sp.tension - sp.t0 - self.mean_long[1]) * 1e6;
             let idx = self.hist_n % self.hub_hist.len();
             self.hub_hist[idx] = v;
+            for leg in 0..8 {
+                let sp = &self.springs[self.leg_spring[leg]];
+                self.leg_hist[idx][leg] =
+                    (sp.tension - sp.t0 - self.mean_long[leg]) * 1e6;
+                let node = self.trans_node[leg];
+                self.trans_hist[idx][leg] =
+                    (self.pos[node][2] - self.home[node][2]
+                        - self.mean_trans[leg]) * 1e6;
+            }
             self.hist_n += 1;
         }
     }
@@ -1090,15 +1380,16 @@ fn dist(a: &[f64; 3], b: &[f64; 3]) -> f64 {
 /// Placeholder calibration (replaced by `calibrate`); measured on the
 /// default web during development, see docs/PHYSICS.md.
 pub fn default_calib() -> Vec<(f64, Vec<(f64, f64)>)> {
-    // measured on the default web (2026-12-15, `spiderweb calibrate`);
-    // replaced by recalibration on demand for other web parameters.
-    // Note the anisotropy: below the hub (270 deg) the ratio is ~4x the
-    // sideways value at the same distance — gravity sag at work.
+    // measured on the default web with glue microstructure on
+    // (2026-12-21, `spiderweb calibrate`); replaced by recalibration on
+    // demand for other web parameters. Note the anisotropy: below the
+    // hub (270 deg) the ratio is ~4x the sideways value at the same
+    // distance — gravity sag at work.
     vec![
-        (0.0, vec![(0.045, 3.031), (0.072, 0.517), (0.099, 0.376), (0.126, 0.351), (0.152, 0.387)]),
-        (PI / 2.0, vec![(0.045, 0.756), (0.072, 0.706), (0.099, 0.620), (0.126, 0.598), (0.152, 0.528)]),
-        (PI, vec![(0.045, 0.666), (0.072, 0.237), (0.099, 0.359), (0.126, 0.336), (0.152, 0.363)]),
-        (3.0 * PI / 2.0, vec![(0.045, 1.765), (0.072, 1.592), (0.099, 1.483), (0.126, 1.432), (0.152, 1.167)]),
+        (0.0, vec![(0.045, 2.248), (0.072, 0.498), (0.099, 0.361), (0.126, 0.331), (0.152, 0.362)]),
+        (PI / 2.0, vec![(0.045, 0.797), (0.072, 0.632), (0.099, 0.585), (0.126, 0.501), (0.152, 0.484)]),
+        (PI, vec![(0.045, 0.594), (0.072, 0.251), (0.099, 0.340), (0.126, 0.316), (0.152, 0.337)]),
+        (3.0 * PI / 2.0, vec![(0.045, 1.796), (0.072, 1.586), (0.099, 1.491), (0.126, 1.442), (0.152, 1.147)]),
     ]
 }
 
@@ -1221,8 +1512,24 @@ pub fn calib_cell(p: &Params, r: f64, theta: f64) -> f64 {
 /// Localisation test at one true position with a standard prey.
 /// Returns (direction error [deg], distance error [m], est theta, est r).
 pub fn localize_test(p: &Params, calib: &[(f64, Vec<(f64, f64)>)], r: f64, theta: f64) -> (f64, f64, f64, f64) {
+    localize_test_mode(p, calib, r, theta, 2, 0.10, 15)
+}
+
+/// Localisation test with explicit estimator mode and integration window
+/// (geometry sweep uses dipole mode: shipped templates were measured on
+/// the default web and would rig other geometries).
+pub fn localize_test_mode(
+    p: &Params,
+    calib: &[(f64, Vec<(f64, f64)>)],
+    r: f64,
+    theta: f64,
+    mode: u8,
+    settle_s: f64,
+    windows: usize,
+) -> (f64, f64, f64, f64) {
     let mut sim = Sim::new(p.clone());
     sim.calib = calib.to_vec();
+    sim.estimator_mode = mode;
     sim.set_source(Source {
         kind: SourceKind::Prey,
         x: r * theta.cos(),
@@ -1232,11 +1539,11 @@ pub fn localize_test(p: &Params, calib: &[(f64, Vec<(f64, f64)>)], r: f64, theta
         force: 3.5e-4,
         impact_v: 0.0,
     });
-    sim.advance_sampled(0.10);
+    sim.advance_sampled(settle_s);
     // integrate the estimate over a window, as the spider (and the UI
     // smoothing) does; single-instant estimates jump with burst gating
     let (mut sx, mut sy, mut sr, mut sw) = (0.0, 0.0, 0.0, 0.0);
-    for _ in 0..15 {
+    for _ in 0..windows {
         sim.advance_sampled(0.01);
         let (t, r, conf, _) = sim.estimate();
         let w = conf.max(0.02);
@@ -1253,6 +1560,460 @@ pub fn localize_test(p: &Params, calib: &[(f64, Vec<(f64, f64)>)], r: f64, theta
     (dth * 180.0 / PI, (er - r).abs(), et, er)
 }
 
+
+// ------------------------------------------------------------ hunt test
+
+pub struct HuntResult {
+    pub success: bool,
+    pub outcome: u8,
+    pub target_theta: f64,
+    pub target_r: f64,
+    pub dir_err_deg: f64,
+    pub pos_err_mm: f64,
+    pub conf: f64,
+    pub time_s: f64,
+    pub escape_progress: f64,
+}
+
+/// One hunt against a standard prey at (r, theta). The spider's decisions
+/// come only from estimate(); see Sim::start_hunt.
+pub fn hunt_test(p: &Params, r: f64, theta: f64, signal_thread: bool) -> HuntResult {
+    let mut pp = p.clone();
+    pp.signal_thread = signal_thread;
+    if signal_thread {
+        pp.free_sector = true;
+    }
+    let mut sim = Sim::new(pp);
+    sim.set_source(Source {
+        kind: SourceKind::Prey,
+        x: r * theta.cos(),
+        y: r * theta.sin(),
+        mass: 8.0e-5,
+        freq: 35.0,
+        force: 3.5e-4,
+        impact_v: 0.0,
+    });
+    sim.advance_sampled(0.12); // signal establishes before the hunt starts
+    sim.start_hunt();
+    let mut t = 0.0;
+    while sim.hunt.state < 4 && t < 4.0 {
+        sim.advance_sampled(0.01);
+        t += 0.01;
+    }
+    let mut dth = (sim.hunt.target_theta - theta).abs() % (2.0 * PI);
+    if dth > PI {
+        dth = 2.0 * PI - dth;
+    }
+    let tx = sim.hunt.target_r * sim.hunt.target_theta.cos();
+    let ty = sim.hunt.target_r * sim.hunt.target_theta.sin();
+    let pos_err = ((tx - r * theta.cos()).powi(2) + (ty - r * theta.sin()).powi(2)).sqrt();
+    HuntResult {
+        success: sim.hunt.outcome == 1,
+        outcome: sim.hunt.outcome,
+        target_theta: sim.hunt.target_theta,
+        target_r: sim.hunt.target_r,
+        dir_err_deg: dth * 180.0 / PI,
+        pos_err_mm: pos_err * 1000.0,
+        conf: sim.hunt.conf,
+        time_s: t,
+        escape_progress: sim.escape_progress,
+    }
+}
+
+// ------------------------------------------------------- geometry sweep
+
+pub struct GeometryResult {
+    pub radials: usize,
+    pub rings: usize,
+    pub free_sector: bool,
+    pub median_dir_err_deg: f64,
+    pub mean_dir_err_deg: f64,
+    pub silk_m: f64,
+    pub radial_silk_m: f64,
+    pub spiral_silk_m: f64,
+    pub nodes: usize,
+}
+
+/// Total built thread length [m] (all, radial, spiral) — the silk cost.
+/// No weighting tricks: a metre of spiral counts the same as a metre of
+/// radial in the headline cost; the split is reported alongside.
+pub fn silk_lengths(p: &Params) -> (f64, f64, f64) {
+    let sim = Sim::new(p.clone());
+    let (mut rad, mut spi) = (0.0, 0.0);
+    for sp in &sim.springs {
+        match sp.kind {
+            SpringKind::Radial => rad += sp.built,
+            SpringKind::Spiral => spi += sp.built,
+        }
+    }
+    (rad + spi, rad, spi)
+}
+
+/// Score one web geometry: median dipole direction error over a coarse
+/// 8-position grid (2 radii x 4 angles) vs total silk length (D16).
+/// Dipole mode is used for every geometry, including the default, so the
+/// comparison is not rigged by the shipped template library.
+pub fn geometry_cell(
+    base: &Params,
+    radials: usize,
+    rings: usize,
+    free_sector: bool,
+) -> GeometryResult {
+    let mut p = base.clone();
+    p.radials = radials;
+    p.rings = rings;
+    p.free_sector = free_sector;
+    p.signal_thread = false;
+    let calib = default_calib();
+    let mut errs = Vec::new();
+    for &rf in &[0.5, 0.85] {
+        for &deg in &[20.0f64, 110.0, 200.0, 290.0] {
+            let (de, _, _, _) = localize_test_mode(
+                &p, &calib, rf * p.radius, deg * PI / 180.0, 0, 0.08, 10,
+            );
+            errs.push(de);
+        }
+    }
+    let mean = errs.iter().sum::<f64>() / errs.len() as f64;
+    errs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let median = 0.5 * (errs[3] + errs[4]);
+    let (silk, radial_silk, spiral_silk) = silk_lengths(&p);
+    GeometryResult {
+        radials,
+        rings,
+        free_sector,
+        median_dir_err_deg: median,
+        mean_dir_err_deg: mean,
+        silk_m: silk,
+        radial_silk_m: radial_silk,
+        spiral_silk_m: spiral_silk,
+        nodes: 1 + rings * radials,
+    }
+}
+
+/// Pareto front over (silk cost, direction error), both minimised.
+pub fn pareto_front(results: &[GeometryResult]) -> Vec<bool> {
+    results
+        .iter()
+        .map(|a| {
+            !results.iter().any(|b| {
+                b.silk_m <= a.silk_m
+                    && b.median_dir_err_deg <= a.median_dir_err_deg
+                    && (b.silk_m < a.silk_m
+                        || b.median_dir_err_deg < a.median_dir_err_deg)
+            })
+        })
+        .collect()
+}
+
+// --------------------------------------------------------- classification
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ClassFeatures {
+    pub rms_un: f64,        // leg-tension history RMS [uN]
+    pub peak_hz: f64,       // spectrum peak
+    pub centroid_hz: f64,   // power-weighted mean frequency
+    pub bandwidth_hz: f64,  // power-weighted frequency spread
+    pub low_frac: f64,      // power fraction below 15 Hz
+    pub high_frac: f64,     // power fraction above 80 Hz
+    pub peak_frac: f64,     // power fraction in the peak bin (narrowband-ness)
+    pub burstiness: f64,    // CV of 25 ms window RMS (burst gating / impulses)
+    pub crest: f64,         // max |x| / RMS
+    pub env_long_un: f64,   // mean leg delta-tension envelope [uN]
+    pub dipole_conf: f64,   // best dipole confidence (point-source-ness)
+    pub raw_rms_um: f64,    // transverse displacement RMS before high-pass [um]
+    pub long_peak_hz: f64,  // delta-tension channel spectrum peak (buzz cue)
+    pub long_peak_frac: f64,
+    pub long_hp_rms_un: f64,
+    pub env_trans_mean_um: f64, // mean leg transverse envelope: distributed sources raise all legs
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Classification {
+    pub kind_id: u8, // 0 silence, 1 prey, 2 buzz, 3 mate, 4 wind, 5 rain
+    pub name: &'static str,
+    pub confidence: f64, // rule score 0..1, not a calibrated probability
+    pub features: ClassFeatures,
+}
+
+pub fn class_name(kind_id: u8) -> &'static str {
+    match kind_id {
+        1 => "prey",
+        2 => "buzz",
+        3 => "mate",
+        4 => "wind",
+        5 => "rain",
+        _ => "silence",
+    }
+}
+
+/// Interpretable rule classifier over leg-signal features (D17). No ML:
+/// every decision is a threshold on a named physical feature, so a wrong
+/// answer can be traced to the feature that misled it.
+fn detrend(x: &[f64]) -> Vec<f64> {
+    let n = x.len();
+    let (mut sx, mut sxx, mut sy, mut sxy) = (0.0, 0.0, 0.0, 0.0);
+    for (i, &v) in x.iter().enumerate() {
+        let t = i as f64;
+        sx += t; sxx += t * t; sy += v; sxy += t * v;
+    }
+    let denom = (n as f64 * sxx - sx * sx).max(1e-12);
+    let slope = (n as f64 * sxy - sx * sy) / denom;
+    let intercept = (sy - slope * sx) / n.max(1) as f64;
+    x.iter().enumerate()
+        .map(|(i, &v)| v - intercept - slope * i as f64)
+        .collect()
+}
+
+/// High-pass by subtracting a 31 ms moving average: removes sag drift and
+/// whole-web drum motion (<~25 Hz) that otherwise swamp every spectrum,
+/// while struggle/buzz/impulse content passes.
+fn high_pass(x: &[f64]) -> Vec<f64> {
+    let n = x.len();
+    let half = 15usize;
+    let mut prefix = vec![0.0; n + 1];
+    for i in 0..n {
+        prefix[i + 1] = prefix[i] + x[i];
+    }
+    (0..n)
+        .map(|i| {
+            let lo = i.saturating_sub(half);
+            let hi = (i + half + 1).min(n);
+            x[i] - (prefix[hi] - prefix[lo]) / (hi - lo) as f64
+        })
+        .collect()
+}
+
+/// (peak_hz, centroid, bandwidth, low_frac, high_frac, peak_frac) from a
+/// 48-bin log-spaced Goertzel spectrum, 2..240 Hz at 1 kHz sampling.
+fn spectrum_features(x: &[f64]) -> (f64, f64, f64, f64, f64, f64) {
+    let n = x.len();
+    let bins = 48;
+    let fs = 1000.0;
+    let mut power = vec![0.0; bins];
+    let mut freqs = vec![0.0; bins];
+    for b in 0..bins {
+        let f = 2.0 * (120.0f64).powf(b as f64 / (bins - 1) as f64);
+        freqs[b] = f;
+        let w = 2.0 * PI * f / fs;
+        let coeff = 2.0 * w.cos();
+        let (mut s1, mut s2) = (0.0, 0.0);
+        for &v in x {
+            let s0 = v + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        power[b] = (s1 * s1 + s2 * s2 - coeff * s1 * s2).max(0.0);
+    }
+    let _ = n;
+    let tot: f64 = power.iter().sum::<f64>().max(1e-18);
+    let (mut pk, mut pk_pow) = (0usize, 0.0f64);
+    for b in 0..bins {
+        if power[b] > pk_pow {
+            pk_pow = power[b];
+            pk = b;
+        }
+    }
+    let centroid = (0..bins).map(|b| freqs[b] * power[b]).sum::<f64>() / tot;
+    let bandwidth = ((0..bins)
+        .map(|b| (freqs[b] - centroid).powi(2) * power[b])
+        .sum::<f64>()
+        / tot)
+        .sqrt();
+    let low_frac = (0..bins).filter(|&b| freqs[b] < 15.0)
+        .map(|b| power[b]).sum::<f64>() / tot;
+    let high_frac = (0..bins).filter(|&b| freqs[b] > 80.0)
+        .map(|b| power[b]).sum::<f64>() / tot;
+    (freqs[pk], centroid, bandwidth, low_frac, high_frac, pk_pow / tot)
+}
+
+fn rms_of(x: &[f64]) -> f64 {
+    if x.is_empty() {
+        0.0
+    } else {
+        (x.iter().map(|v| v * v).sum::<f64>() / x.len() as f64).sqrt()
+    }
+}
+
+/// Interpretable rule classifier over leg-signal features (D17). Inputs:
+/// strongest leg's transverse displacement history [um] and delta-tension
+/// history [uN], recent 512 ms at 1 kHz. No ML: every decision is a
+/// threshold on a named physical feature, so a wrong answer can be traced
+/// to the feature that misled it. Thresholds from the measured feature
+/// table (`spiderweb classify --verbose`, docs/PHYSICS.md).
+pub fn classify_signal(
+    x_trans: &[f64],
+    x_long: &[f64],
+    env_long_un: f64,
+    env_trans_mean_um: f64,
+) -> Classification {
+    let n = x_trans.len();
+    if n < 128 {
+        return Classification {
+            kind_id: 0, name: "silence", confidence: 0.30,
+            features: ClassFeatures::default(),
+        };
+    }
+    let raw = detrend(x_trans);
+    let raw_rms = rms_of(&raw);
+    let hp = high_pass(&raw);
+    let hp_rms = rms_of(&hp);
+    let peak_abs = hp.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    let (peak_hz, centroid, bandwidth, low_frac, high_frac, peak_frac) =
+        spectrum_features(&hp);
+    let hp_long = high_pass(&detrend(x_long));
+    let long_hp_rms = rms_of(&hp_long);
+    let (long_peak_hz, _, _, _, _, long_peak_frac) = spectrum_features(&hp_long);
+    // burstiness: coefficient of variation of 25 ms window RMS (high-passed)
+    let win = 25usize;
+    let mut wrms = Vec::new();
+    let mut i = 0;
+    while i + win <= n {
+        wrms.push(rms_of(&hp[i..i + win]));
+        i += win;
+    }
+    let wmean = wrms.iter().sum::<f64>() / wrms.len().max(1) as f64;
+    let wstd = (wrms.iter().map(|v| (v - wmean).powi(2)).sum::<f64>()
+        / wrms.len().max(1) as f64)
+        .sqrt();
+    let burstiness = if wmean > 1e-12 { wstd / wmean } else { 0.0 };
+    let f = ClassFeatures {
+        rms_un: hp_rms,
+        peak_hz,
+        centroid_hz: centroid,
+        bandwidth_hz: bandwidth,
+        low_frac,
+        high_frac,
+        peak_frac,
+        burstiness,
+        crest: if hp_rms > 1e-12 { peak_abs / hp_rms } else { 0.0 },
+        env_long_un,
+        dipole_conf: 0.0,
+        env_trans_mean_um,
+        raw_rms_um: raw_rms,
+        long_peak_hz,
+        long_peak_frac,
+        long_hp_rms_un: long_hp_rms,
+    };
+    // ---- rules (see PHYSICS.md feature table)
+    let (kind_id, confidence) = if f.raw_rms_um < 0.20 && f.rms_un < 0.20 {
+        (0, 0.90) // silence: no transverse motion at all
+    } else if f.rms_un > 40.0 {
+        (3, 0.80) // mate plucks: impulse displacement dwarfs struggle
+    } else if f.peak_hz >= 12.0 && f.peak_hz < 90.0 && f.peak_frac > 0.15 {
+        (1, (0.60 + 0.35 * f.peak_frac).min(0.92)) // prey struggle band
+    } else if f.env_trans_mean_um > 4.0
+        || (f.env_trans_mean_um > 2.0 && f.bandwidth_hz > 35.0 && f.burstiness < 0.6)
+    {
+        (5, 0.75) // rain: impulses everywhere raise every leg's transverse envelope
+    } else if f.env_trans_mean_um > 1.05 && f.long_peak_hz < 7.0 {
+        (4, 0.70) // wind: distributed forcing, tension channel stays low-frequency
+    } else if (f.long_peak_hz >= 80.0 && f.long_peak_frac > 0.15)
+        || (f.peak_hz >= 65.0 && f.high_frac > 0.35)
+    {
+        (2, 0.75) // buzz: high-frequency energy concentrated in one channel
+    } else if f.bandwidth_hz > 35.0 && f.peak_frac < 0.16 && f.crest > 3.5 {
+        (5, 0.70) // rain: broadband impulses, no stable tone
+    } else if f.raw_rms_um > 1.0 && f.rms_un / f.raw_rms_um.max(1e-12) < 0.35 {
+        (4, 0.80) // wind: motion is almost all low-frequency
+    } else if f.bandwidth_hz > 35.0 {
+        (5, 0.55)
+    } else if f.peak_hz >= 12.0 && f.peak_hz < 90.0 {
+        (1, 0.50)
+    } else {
+        (4, 0.50)
+    };
+    Classification { kind_id, name: class_name(kind_id), confidence, features: f }
+}
+
+/// One classification experiment cell: a known source (kind_id as in the
+/// UI) with variant 0..2 varying frequency / position / strength, run for
+/// 0.75 s, then classified from the leg signal alone.
+pub fn classify_cell(base: &Params, kind_id: u8, variant: usize) -> Classification {
+    let v = variant % 3;
+    let mut p = base.clone();
+    p.signal_thread = false;
+    let mut sim = Sim::new(p);
+    sim.reseed(0x51AB_1234 + (kind_id as u64) * 7919 + (v as u64) * 104729);
+    let ang: f64 = [0.6, 2.4, 4.2][v];
+    let src = match kind_id {
+        1 => Source {
+            kind: SourceKind::Prey,
+            x: 0.65 * base.radius * ang.cos(),
+            y: 0.65 * base.radius * ang.sin(),
+            mass: 8.0e-5,
+            freq: [24.0, 35.0, 48.0][v],
+            force: 3.5e-4,
+            impact_v: 0.0,
+        },
+        2 => Source {
+            kind: SourceKind::Buzz,
+            x: 0.65 * base.radius * ang.cos(),
+            y: 0.65 * base.radius * ang.sin(),
+            mass: 8.0e-5,
+            freq: [105.0, 150.0, 210.0][v],
+            force: 3.5e-4,
+            impact_v: 0.0,
+        },
+        3 => Source {
+            kind: SourceKind::Mate,
+            x: 0.97 * base.radius * ang.cos(),
+            y: 0.97 * base.radius * ang.sin(),
+            mass: 0.0,
+            freq: [4.0, 6.0, 9.0][v],
+            force: 3.5e-4,
+            impact_v: 0.0,
+        },
+        4 => Source {
+            kind: SourceKind::Wind,
+            x: 0.0, y: 0.0, mass: 0.0, freq: 0.0,
+            force: [2.0e-4, 3.5e-4, 5.5e-4][v],
+            impact_v: 0.0,
+        },
+        5 => Source {
+            kind: SourceKind::Rain,
+            x: 0.0, y: 0.0, mass: 0.0, freq: 0.0, force: 0.0, impact_v: 0.0,
+        },
+        _ => Source::default(),
+    };
+    sim.set_source(src);
+    sim.advance_sampled(0.75);
+    sim.classify()
+}
+
+// ----------------------------------------------------- glue attenuation
+
+/// Transverse/longitudinal leg transfer for a standard-mass buzz source at
+/// 0.75 R: (RMS-over-legs env_trans [m], env_long [N]) window-averaged.
+/// Used by the glue attenuation anchor and `spiderweb glue`.
+pub fn buzz_transfer(base: &Params, freq: f64, glue: bool) -> (f64, f64) {
+    let mut p = base.clone();
+    p.glue = glue;
+    p.signal_thread = false;
+    let mut sim = Sim::new(p);
+    let th = 30.0 * PI / 180.0;
+    sim.set_source(Source {
+        kind: SourceKind::Buzz,
+        x: 0.75 * base.radius * th.cos(),
+        y: 0.75 * base.radius * th.sin(),
+        mass: 8.0e-5,
+        freq,
+        force: 3.5e-4,
+        impact_v: 0.0,
+    });
+    sim.advance_sampled(0.08);
+    let (mut et, mut el, mut n) = (0.0, 0.0, 0.0);
+    for _ in 0..10 {
+        sim.advance_sampled(0.01);
+        // RMS over legs (env_* store mean-square): a plain mean would be
+        // dominated by the far-leg noise floor and hide the attenuation
+        et += ((0..8).map(|l| sim.env_trans[l]).sum::<f64>() / 8.0).sqrt();
+        el += ((0..8).map(|l| sim.env_long[l]).sum::<f64>() / 8.0).sqrt();
+        n += 1.0;
+    }
+    (et / n, el / n)
+}
+
 // ------------------------------------------------------------ validation
 
 pub struct Anchor {
@@ -1262,11 +2023,18 @@ pub struct Anchor {
     pub unit: &'static str,
     pub tol_frac: f64,
     pub note: &'static str,
+    /// 0 = |model-expected| <= tol*|expected|; 1 = model <= expected*(1+tol)
+    pub kind: u8,
 }
 
 impl Anchor {
     pub fn pass(&self) -> bool {
-        (self.model - self.expected).abs() <= self.tol_frac * self.expected.abs().max(1e-12)
+        if self.kind == 1 {
+            self.model <= self.expected * (1.0 + self.tol_frac)
+        } else {
+            (self.model - self.expected).abs()
+                <= self.tol_frac * self.expected.abs().max(1e-12)
+        }
     }
 }
 
@@ -1369,12 +2137,12 @@ pub fn validate_inner(p: &Params, full: bool) -> Vec<Anchor> {
     out.push(Anchor {
         name: "transverse wave speed sqrt(T/mu)",
         model: c_t, expected: c_t, unit: "m/s", tol_frac: 0.0,
-        note: "definition; checked dynamically via transit below",
+        note: "definition; checked dynamically via transit below", kind: 0,
     });
     out.push(Anchor {
         name: "longitudinal/transverse speed ratio",
         model: c_l / c_t, expected: 11.0, unit: "x", tol_frac: 0.45,
-        note: "Mortimer et al.: longitudinal ~an order of magnitude faster",
+        note: "Mortimer et al.: longitudinal ~an order of magnitude faster", kind: 0,
     });
 
     let (f1, transit, defl) = single_string(p);
@@ -1382,7 +2150,7 @@ pub fn validate_inner(p: &Params, full: bool) -> Vec<Anchor> {
     out.push(Anchor {
         name: "single radial fundamental f1 = c/2L",
         model: f1, expected: f1_expected, unit: "Hz", tol_frac: 0.18,
-        note: "spiral removed, sine-shape release, zero crossings",
+        note: "spiral removed, sine-shape release, zero crossings", kind: 0,
     });
     // transverse transit from mid-radius to hub ~ (L/2)/c_t; longitudinal
     // tension signal arrives far earlier, so transit should be << that.
@@ -1390,7 +2158,7 @@ pub fn validate_inner(p: &Params, full: bool) -> Vec<Anchor> {
     out.push(Anchor {
         name: "hub tension response precedes transverse arrival",
         model: transit, expected: t_trans, unit: "s", tol_frac: 1.0,
-        note: "pass = model < expected (longitudinal forerunner)",
+        note: "pass = model < expected (longitudinal forerunner)", kind: 1,
     });
     // static deflection of a string: delta = F a b / (T L), a=b=L/2
     let f_ext = 1.0e-4;
@@ -1398,7 +2166,18 @@ pub fn validate_inner(p: &Params, full: bool) -> Vec<Anchor> {
     out.push(Anchor {
         name: "static point-load deflection F L / 4T",
         model: defl, expected: defl_expected, unit: "m", tol_frac: 0.35,
-        note: "mid-radial steady transverse force, spiral removed",
+        note: "mid-radial steady transverse force, spiral removed", kind: 0,
+    });
+
+    // glue microstructure: transverse transfer must attenuate strongly
+    // with frequency (spiral viscoelastic loss + junction losses)
+    let (et_lo, _) = buzz_transfer(p, 30.0, true);
+    let (et_hi, _) = buzz_transfer(p, 180.0, true);
+    out.push(Anchor {
+        name: "glue spiral transverse attenuation 180Hz/30Hz",
+        model: et_hi / et_lo.max(1e-18), expected: 0.30, unit: "x", tol_frac: 1.0,
+        note: "pass = model <= 0.60; higher frequency attenuates more (D20)",
+        kind: 1,
     });
 
     // localisation anchors with fresh calibration
@@ -1418,12 +2197,12 @@ pub fn validate_inner(p: &Params, full: bool) -> Vec<Anchor> {
     out.push(Anchor {
         name: "prey direction error (median of 5)",
         model: dir_errs[2], expected: 15.0, unit: "deg", tol_frac: 1.0,
-        note: "pass = model <= expected; one radial sector is ~13 deg",
+        note: "pass = model <= expected*(1+tol); one radial sector is ~13 deg", kind: 1,
     });
     out.push(Anchor {
         name: "prey distance error (median of 5)",
         model: dist_errs[2], expected: 0.035, unit: "m", tol_frac: 1.0,
-        note: "pass = model <= expected (3.5 cm on a 16 cm web)",
+        note: "pass = model <= expected*(1+tol) (3.5 cm on a 16 cm web)", kind: 1,
     });
 
     // supercontraction: humidity must slow both wave types
@@ -1432,7 +2211,7 @@ pub fn validate_inner(p: &Params, full: bool) -> Vec<Anchor> {
     out.push(Anchor {
         name: "supercontraction slows longitudinal waves",
         model: wet.c_longitudinal() / c_l, expected: 0.35, unit: "x", tol_frac: 0.5,
-        note: "wet dragline loses stiffness (Mortimer 2016)",
+        note: "wet dragline loses stiffness (Mortimer 2016)", kind: 0,
     });
     out
 }

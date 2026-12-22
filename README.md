@@ -14,12 +14,17 @@ and browser (WASM).
   127.0.0.1 and opens your browser. Fully offline, nothing to install.
   Close the console window to stop.
 - **Browser**: open `web/index.html` (single file, WASM embedded).
-- **CLI**: `spiderweb validate | calibrate | localize | bench | scenario | legs <deg> <r_frac>`
+- **CLI**: `spiderweb validate [--quick] | calibrate | localize | localize-template | hunt | geometry | classify [--verbose] | glue | escape [mN] | bench | scenario | legs <deg> <r_frac>`
 
-Click the web to drop prey there. Try: wing buzz vs wind (spectrum),
+Click the web to drop prey there. Try the **guided tour**, then: wing
+buzz vs wind (spectrum + classifier readout), **Start hunt** (the spider
+acts on its estimate only — then try it in signal-thread mode),
 humidity 100% (supercontraction), cutting the radial to the prey, the
-Zygiella free sector, then *Calibrate estimator* and *Localisation
-accuracy map*.
+Zygiella free sector, *Calibrate estimator*, *Localisation accuracy
+map*, *Web geometry optimisation* and the *classification confusion
+matrix*. **Copy share link** encodes the whole scenario in the URL;
+scenarios also save/load as versioned JSON. Hold the pointer over any
+control for a short explanation.
 
 ## Build from source
 

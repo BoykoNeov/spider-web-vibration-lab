@@ -33,6 +33,7 @@ pub extern "C" fn web_init(
     gravity: f64,
     signal_thread: f64,
     failure: f64,
+    glue: f64,
 ) -> f64 {
     let mut p = Params::default();
     p.radials = (radials as usize).clamp(8, 48);
@@ -46,6 +47,7 @@ pub extern "C" fn web_init(
     p.gravity = gravity > 0.5;
     p.signal_thread = signal_thread > 0.5;
     p.failure = failure > 0.5;
+    p.glue = glue > 0.5;
     // keep any previous calibration (it is re-run on demand)
     let old = unsafe {
         (&*std::ptr::addr_of!(SIM)).as_ref()
@@ -154,6 +156,10 @@ pub extern "C" fn web_sweep_cell(r_frac: f64, theta_deg: f64) -> f64 {
 /// [14..22] leg env_long RMS [N], [22..30] leg env_trans RMS [m],
 /// [30..38] leg angles rad, [38..46] leg_long inst [N],
 /// [46..50] theta_long, conf_long, theta_trans, conf_trans,
+/// [50..56] spider x/y, broken, escape progress, escaped, signal mode,
+/// [56..72] hunt state/x/y/heading/target_theta/target_r/outcome/attempts/
+///   successes, class id/conf/peak_hz/centroid_hz/burstiness, glue flag,
+///   hunt confidence,
 /// then nodes: x,y,z per node (m),
 /// then springs: a, b, kind(0 radial/1 spiral), tension/t0, alive.
 #[no_mangle]
@@ -200,6 +206,24 @@ pub extern "C" fn web_buffer() -> *const f64 {
     v.push(s.escape_progress);
     v.push(if s.escaped { 1.0 } else { 0.0 });
     v.push(if s.p.signal_thread { 1.0 } else { 0.0 });
+    // [56..72] hunt + classification + glue
+    v.push(s.hunt.state as f64);
+    v.push(s.hunt.x);
+    v.push(s.hunt.y);
+    v.push(s.hunt.heading);
+    v.push(s.hunt.target_theta);
+    v.push(s.hunt.target_r);
+    v.push(s.hunt.outcome as f64);
+    v.push(s.hunt.attempts as f64);
+    v.push(s.hunt.successes as f64);
+    let class = s.classify();
+    v.push(class.kind_id as f64);
+    v.push(class.confidence);
+    v.push(class.features.peak_hz);
+    v.push(class.features.centroid_hz);
+    v.push(class.features.burstiness);
+    v.push(if s.p.glue { 1.0 } else { 0.0 });
+    v.push(s.hunt.conf);
     for i in 0..s.n {
         v.push(s.pos[i][0]);
         v.push(s.pos[i][1]);
@@ -334,4 +358,66 @@ pub extern "C" fn web_template_cell_add(r_frac: f64, theta_deg: f64) -> f64 {
 #[no_mangle]
 pub extern "C" fn web_template_count() -> f64 {
     sim().templates.len() as f64
+}
+
+
+/// Start the turn-and-run hunt (decisions from estimate() only, D15).
+/// Returns 1 if started, 0 if there is no point source to hunt.
+#[no_mangle]
+pub extern "C" fn web_hunt_start() -> f64 {
+    if sim().start_hunt() { 1.0 } else { 0.0 }
+}
+
+#[no_mangle]
+pub extern "C" fn web_hunt_reset() {
+    sim().reset_hunt();
+}
+
+/// One geometry-sweep cell on fresh webs with current silk parameters.
+/// Writes [median_dir_err_deg, mean_dir_err_deg, silk_m, radial_silk_m,
+/// spiral_silk_m, nodes] into the buffer head, returns 6.
+#[no_mangle]
+pub extern "C" fn web_geometry_cell(radials: f64, rings: f64, free_sector: f64) -> f64 {
+    let p = sim().p.clone();
+    let r = crate::geometry_cell(
+        &p,
+        (radials as usize).clamp(8, 48),
+        (rings as usize).clamp(6, 26),
+        free_sector > 0.5,
+    );
+    unsafe {
+        let buf = &mut *std::ptr::addr_of_mut!(BUFFER);
+        buf[0] = r.median_dir_err_deg;
+        buf[1] = r.mean_dir_err_deg;
+        buf[2] = r.silk_m;
+        buf[3] = r.radial_silk_m;
+        buf[4] = r.spiral_silk_m;
+        buf[5] = r.nodes as f64;
+        *std::ptr::addr_of_mut!(LEN) = 6;
+    }
+    6.0
+}
+
+/// One classification cell: known source kind (UI ids) + variant 0..2 on a
+/// fresh web. Writes [true_id, pred_id, confidence, peak_hz, centroid_hz,
+/// burstiness, rms_uN, low_frac, high_frac] into the buffer head.
+#[no_mangle]
+pub extern "C" fn web_classify_cell(kind: f64, variant: f64) -> f64 {
+    let p = sim().p.clone();
+    let kind_id = (kind as u8).min(5);
+    let c = crate::classify_cell(&p, kind_id, variant as usize);
+    unsafe {
+        let buf = &mut *std::ptr::addr_of_mut!(BUFFER);
+        buf[0] = kind_id as f64;
+        buf[1] = c.kind_id as f64;
+        buf[2] = c.confidence;
+        buf[3] = c.features.peak_hz;
+        buf[4] = c.features.centroid_hz;
+        buf[5] = c.features.burstiness;
+        buf[6] = c.features.rms_un;
+        buf[7] = c.features.low_frac;
+        buf[8] = c.features.high_frac;
+        *std::ptr::addr_of_mut!(LEN) = 9;
+    }
+    9.0
 }
