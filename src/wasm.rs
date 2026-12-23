@@ -1,25 +1,44 @@
 //! Hand-written WASM exports: zero imports, no wasm-bindgen.
-//! Stateful: JS calls web_init(...), web_set_source(...), web_step(ms),
-//! then reads the dynamic buffer (layout documented in ui.html).
+//!
+//! The page keeps one live simulation here and runs experiments in worker
+//! threads, each with its own instance of this module. Data crosses through
+//! two buffers: the per-frame state (`web_frame`) and a scratch area
+//! (`web_scratch`) for everything else.
 
-use crate::{calibrate, Params, Sim, Source, SourceKind};
-use std::f64::consts::PI;
+use crate::*;
+use std::ptr::{addr_of, addr_of_mut};
+
+const SCRATCH_LEN: usize = 16384;
+/// Doubles per serialised template: theta, r / R, 16 pattern values.
+const TEMPLATE_LEN: usize = 18;
+/// Frame header length; node positions start here.
+const HEADER: usize = 80;
+/// Samples per leg returned by `web_traces`.
+const TRACE_LEN: usize = 512;
 
 static mut SIM: Option<Sim> = None;
-static mut BUFFER: [f64; 65536] = [0.0; 65536];
-static mut LEN: usize = 0;
+static mut FRAME: Vec<f64> = Vec::new();
+static mut SCRATCH: [f64; SCRATCH_LEN] = [0.0; SCRATCH_LEN];
 
+// SAFETY for the three accessors: a WASM instance is single-threaded and no
+// export calls another, so at most one of each reference is live at a time.
 fn sim() -> &'static mut Sim {
-    unsafe {
-        let s = &mut *std::ptr::addr_of_mut!(SIM);
-        if s.is_none() {
-            *s = Some(Sim::new(Params::default()));
-        }
-        s.as_mut().unwrap()
-    }
+    unsafe { (*addr_of_mut!(SIM)).get_or_insert_with(|| Sim::new(Params::default())) }
+}
+fn scratch() -> &'static mut [f64; SCRATCH_LEN] {
+    unsafe { &mut *addr_of_mut!(SCRATCH) }
+}
+fn frame() -> &'static mut Vec<f64> {
+    unsafe { &mut *addr_of_mut!(FRAME) }
 }
 
-/// Initialise / rebuild the web. Returns node count.
+#[no_mangle]
+pub extern "C" fn web_scratch() -> *const f64 {
+    addr_of!(SCRATCH) as *const f64
+}
+
+/// Initialise / rebuild the web. The template library, estimator mode and
+/// hunt score survive. Returns the node count.
 #[no_mangle]
 pub extern "C" fn web_init(
     radials: f64,
@@ -29,47 +48,45 @@ pub extern "C" fn web_init(
     e_gpa: f64,
     zeta_spiral: f64,
     humidity: f64,
+    spider_mg: f64,
     free_sector: f64,
     gravity: f64,
     signal_thread: f64,
     failure: f64,
     glue: f64,
 ) -> f64 {
-    let mut p = Params::default();
-    p.radials = (radials as usize).clamp(8, 48);
-    p.rings = (rings as usize).clamp(6, 26);
-    p.radius = (radius_mm / 1000.0).clamp(0.05, 0.45);
-    p.radial_tension = (tension_un * 1e-6).clamp(2e-5, 3e-3);
-    p.radial_e = (e_gpa * 1e9).clamp(5e8, 2e10);
-    p.zeta_spiral = zeta_spiral.clamp(0.01, 1.2);
-    p.humidity = humidity.clamp(0.0, 1.0);
-    p.free_sector = free_sector > 0.5;
-    p.gravity = gravity > 0.5;
-    p.signal_thread = signal_thread > 0.5;
-    p.failure = failure > 0.5;
-    p.glue = glue > 0.5;
-    // keep any previous calibration (it is re-run on demand)
-    let old = unsafe {
-        (&*std::ptr::addr_of!(SIM)).as_ref()
-            .map(|s| (s.calib.clone(), s.calib_done, s.templates.clone(), s.estimator_mode))
+    let p = Params {
+        radials: (radials as usize).clamp(8, 48),
+        rings: (rings as usize).clamp(8, 26),
+        radius: (radius_mm / 1000.0).clamp(0.05, 0.45),
+        radial_tension: (tension_un * 1e-6).clamp(2e-5, 3e-3),
+        radial_e: (e_gpa * 1e9).clamp(5e8, 2e10),
+        zeta_spiral: zeta_spiral.clamp(0.01, 1.2),
+        humidity: humidity.clamp(0.0, 1.0),
+        spider_mass: (spider_mg * 1e-6).clamp(1e-5, 3e-3),
+        free_sector: free_sector > 0.5,
+        gravity: gravity > 0.5,
+        signal_thread: signal_thread > 0.5,
+        failure: failure > 0.5,
+        glue: glue > 0.5,
+        ..Params::default()
     };
     let mut s = Sim::new(p);
-    if let Some((c, done, templates, mode)) = old {
-        s.calib = c;
-        s.calib_done = done;
-        if !templates.is_empty() {
-            s.templates = templates;
-        }
-        s.estimator_mode = mode;
+    if let Some(old) = unsafe { (*addr_of_mut!(SIM)).take() } {
+        s.templates = old.templates;
+        s.estimator_mode = old.estimator_mode;
+        s.hunt.attempts = old.hunt.attempts;
+        s.hunt.successes = old.hunt.successes;
     }
     let n = s.n;
-    unsafe {
-        *std::ptr::addr_of_mut!(SIM) = Some(s);
-    }
+    unsafe { *addr_of_mut!(SIM) = Some(s) };
     n as f64
 }
 
-/// kind: 0 none, 1 prey, 2 buzz, 3 mate, 4 wind, 5 rain, 6 pluck
+/// kind: 0 none, 1 prey, 2 buzz, 3 mate, 4 wind, 5 rain, 6 pluck.
+/// `settled` 1: the source has been hanging there for a while (its sag is
+/// solved); 0: it arrives now and the web bounces.
+/// The position is clamped to the capture area; read it back from the frame.
 #[no_mangle]
 pub extern "C" fn web_set_source(
     kind: f64,
@@ -79,6 +96,7 @@ pub extern "C" fn web_set_source(
     freq: f64,
     force_mn: f64,
     impact_v: f64,
+    settled: f64,
 ) {
     let kind = match kind as i32 {
         1 => SourceKind::Prey,
@@ -89,7 +107,7 @@ pub extern "C" fn web_set_source(
         6 => SourceKind::Pluck,
         _ => SourceKind::None,
     };
-    sim().set_source(Source {
+    let src = Source {
         kind,
         x: x_mm / 1000.0,
         y: y_mm / 1000.0,
@@ -97,242 +115,30 @@ pub extern "C" fn web_set_source(
         freq,
         force: force_mn * 1e-3,
         impact_v,
-    });
+    };
+    if settled > 0.5 {
+        sim().set_source_settled(src);
+    } else {
+        sim().set_source(src);
+    }
 }
 
+/// Restore all threads and the resting shape; the source stays attached.
 #[no_mangle]
 pub extern "C" fn web_reset() {
-    let s = sim();
-    s.heal();
-    s.reset();
+    sim().reset();
 }
 
+/// Cut the radial nearest this direction. Returns its index.
 #[no_mangle]
 pub extern "C" fn web_cut(angle_deg: f64) -> f64 {
-    sim().cut_radial(angle_deg * PI / 180.0) as f64
+    sim().cut_radial(angle_deg.to_radians()) as f64
 }
 
-/// Advance physics by `ms` milliseconds of simulated time (sampled sensors).
+/// Advance physics by `ms` milliseconds of simulated time.
 #[no_mangle]
 pub extern "C" fn web_step(ms: f64) {
     sim().advance_sampled((ms / 1000.0).clamp(0.0, 0.05));
-}
-
-/// Run calibration on the current web parameters. Returns elapsed points.
-#[no_mangle]
-pub extern "C" fn web_calibrate() -> f64 {
-    let p = sim().p.clone();
-    let calib = calibrate(&p);
-    let s = sim();
-    s.calib = calib;
-    s.calib_done = true;
-    s.calib.len() as f64
-}
-
-/// One localisation-sweep cell: standard prey at (r_frac, theta_deg) on a
-/// fresh web with current params + calibration. Writes [dir_err_deg,
-/// dist_err_mm] into the buffer head and returns 2.
-#[no_mangle]
-pub extern "C" fn web_sweep_cell(r_frac: f64, theta_deg: f64) -> f64 {
-    let (p, calib) = {
-        let s = sim();
-        (s.p.clone(), s.calib.clone())
-    };
-    let (de, re, _, _) = crate::localize_test(&p, &calib, r_frac * p.radius, theta_deg * PI / 180.0);
-    unsafe {
-        let buf = &mut *std::ptr::addr_of_mut!(BUFFER);
-        buf[0] = de;
-        buf[1] = re * 1000.0;
-        *std::ptr::addr_of_mut!(LEN) = 2;
-    }
-    2.0
-}
-
-/// Fill the dynamic buffer and return its pointer.
-/// Layout:
-/// [0] time s, [1] n_nodes, [2] n_springs, [3] est_theta rad, [4] est_r m,
-/// [5] est_conf, [6] ratio, [7] max_z m, [8] c_transverse, [9] c_longitudinal,
-/// [10] calib_done, [11] radius m, [12] hub_z m, [13] energy J,
-/// [14..22] leg env_long RMS [N], [22..30] leg env_trans RMS [m],
-/// [30..38] leg angles rad, [38..46] leg_long inst [N],
-/// [46..50] theta_long, conf_long, theta_trans, conf_trans,
-/// [50..56] spider x/y, broken, escape progress, escaped, signal mode,
-/// [56..72] hunt state/x/y/heading/target_theta/target_r/outcome/attempts/
-///   successes, class id/conf/peak_hz/centroid_hz/burstiness, glue flag,
-///   hunt confidence,
-/// then nodes: x,y,z per node (m),
-/// then springs: a, b, kind(0 radial/1 spiral), tension/t0, alive.
-#[no_mangle]
-pub extern "C" fn web_buffer() -> *const f64 {
-    let s = sim();
-    let (theta, r, conf, ratio) = s.estimate();
-    let mut v: Vec<f64> = Vec::with_capacity(46 + s.n * 3 + s.springs.len() * 5);
-    v.push(s.time);
-    v.push(s.n as f64);
-    v.push(s.springs.len() as f64);
-    v.push(theta);
-    v.push(r);
-    v.push(conf);
-    v.push(ratio);
-    v.push(s.max_z());
-    v.push(s.p.c_transverse());
-    v.push(s.p.c_longitudinal());
-    v.push(if s.calib_done { 1.0 } else { 0.0 });
-    v.push(s.p.radius);
-    v.push(s.pos[0][2]);
-    v.push(s.energy());
-    for leg in 0..8 {
-        v.push(s.env_long[leg].sqrt());
-    }
-    for leg in 0..8 {
-        v.push(s.env_trans[leg].sqrt());
-    }
-    for leg in 0..8 {
-        v.push(s.leg_angle[leg]);
-    }
-    for leg in 0..8 {
-        v.push(s.leg_long[leg]);
-    }
-    let (th_l, conf_l, th_t, conf_t, _) = s.cues();
-    v.push(th_l);
-    v.push(conf_l);
-    v.push(th_t);
-    v.push(conf_t);
-    // [50..56] spider x, spider y, broken threads, escape progress,
-    // escaped flag, signal-thread mode
-    v.push(s.pos[s.spider_node][0]);
-    v.push(s.pos[s.spider_node][1]);
-    v.push(s.broken_count as f64);
-    v.push(s.escape_progress);
-    v.push(if s.escaped { 1.0 } else { 0.0 });
-    v.push(if s.p.signal_thread { 1.0 } else { 0.0 });
-    // [56..72] hunt + classification + glue
-    v.push(s.hunt.state as f64);
-    v.push(s.hunt.x);
-    v.push(s.hunt.y);
-    v.push(s.hunt.heading);
-    v.push(s.hunt.target_theta);
-    v.push(s.hunt.target_r);
-    v.push(s.hunt.outcome as f64);
-    v.push(s.hunt.attempts as f64);
-    v.push(s.hunt.successes as f64);
-    let class = s.classify();
-    v.push(class.kind_id as f64);
-    v.push(class.confidence);
-    v.push(class.features.peak_hz);
-    v.push(class.features.centroid_hz);
-    v.push(class.features.burstiness);
-    v.push(if s.p.glue { 1.0 } else { 0.0 });
-    v.push(s.hunt.conf);
-    for i in 0..s.n {
-        v.push(s.pos[i][0]);
-        v.push(s.pos[i][1]);
-        v.push(s.pos[i][2]);
-    }
-    for sp in &s.springs {
-        v.push(sp.a as f64);
-        v.push(sp.b as f64);
-        v.push(match sp.kind {
-            crate::SpringKind::Radial => 0.0,
-            crate::SpringKind::Spiral => 1.0,
-        });
-        v.push(if sp.t0 > 0.0 { sp.tension / sp.t0 } else { 0.0 });
-        v.push(if sp.alive { 1.0 } else { 0.0 });
-    }
-    unsafe {
-        let buf = &mut *std::ptr::addr_of_mut!(BUFFER);
-        let n = v.len().min(buf.len());
-        buf[..n].copy_from_slice(&v[..n]);
-        *std::ptr::addr_of_mut!(LEN) = n;
-        buf.as_ptr()
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn web_len() -> f64 {
-    unsafe { *std::ptr::addr_of!(LEN) as f64 }
-}
-
-/// Hub-signal spectrum: 48 Goertzel bins, 2..240 Hz log-spaced.
-/// Writes magnitudes into buffer head, returns bin count.
-#[no_mangle]
-pub extern "C" fn web_spectrum() -> f64 {
-    let s = sim();
-    let cap = s.hub_hist.len();
-    let n = s.hist_n.min(cap);
-    if n < 128 {
-        unsafe {
-            let buf = &mut *std::ptr::addr_of_mut!(BUFFER);
-            for i in 0..96 { buf[i] = 0.0; }
-            *std::ptr::addr_of_mut!(LEN) = 96;
-        }
-        return 48.0;
-    }
-    // oldest -> newest (only the filled portion)
-    let mut x = vec![0.0; n];
-    for i in 0..n {
-        x[i] = s.hub_hist[(s.hist_n - n + i) % cap];
-    }
-    let mean = x.iter().sum::<f64>() / n as f64;
-    let fs = 1000.0;
-    let bins = 48;
-    unsafe {
-        let buf = &mut *std::ptr::addr_of_mut!(BUFFER);
-        for b in 0..bins {
-            let f = 2.0 * (120.0f64).powf(b as f64 / (bins - 1) as f64);
-            let w = 2.0 * PI * f / fs;
-            let coeff = 2.0 * w.cos();
-            let (mut s1, mut s2) = (0.0, 0.0);
-            for &v in &x {
-                let s0 = (v - mean) + coeff * s1 - s2;
-                s2 = s1;
-                s1 = s0;
-            }
-            let power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
-            buf[b] = power.max(0.0).sqrt() / n as f64;
-            buf[bins + b] = f;
-        }
-        *std::ptr::addr_of_mut!(LEN) = bins * 2;
-        bins as f64
-    }
-}
-
-/// Pointer to the shared buffer (spectrum / sweep results live at its head).
-#[no_mangle]
-pub extern "C" fn web_spectrum_ptr() -> *const f64 {
-    std::ptr::addr_of!(BUFFER) as *const f64
-}
-
-/// Begin chunked calibration: clears the stored table.
-#[no_mangle]
-pub extern "C" fn web_calib_begin() {
-    sim().calib.clear();
-}
-
-/// One calibration cell on a fresh web with current params.
-/// Returns the transverse/longitudinal ratio.
-#[no_mangle]
-pub extern "C" fn web_calib_cell(r_frac: f64, theta_deg: f64) -> f64 {
-    let p = sim().p.clone();
-    crate::calib_cell(&p, r_frac * p.radius, theta_deg * PI / 180.0)
-}
-
-/// Store one calibration point (sector_deg, r_m, ratio).
-#[no_mangle]
-pub extern "C" fn web_calib_add(sector_deg: f64, r_m: f64, ratio: f64) {
-    let s = sim();
-    let sec = sector_deg * PI / 180.0;
-    if let Some(entry) = s.calib.iter_mut().find(|(t, _)| (*t - sec).abs() < 1e-9) {
-        entry.1.push((r_m, ratio));
-        entry.1.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-    } else {
-        s.calib.push((sec, vec![(r_m, ratio)]));
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn web_calib_done() {
-    sim().calib_done = true;
 }
 
 #[no_mangle]
@@ -340,84 +146,224 @@ pub extern "C" fn web_set_estimator(mode: f64) {
     sim().estimator_mode = (mode as u8).min(2);
 }
 
+/// Web topology into scratch: per spring a, b, kind (0 radial, 1 spiral),
+/// tension at rest [N]. Returns the spring count.
 #[no_mangle]
-pub extern "C" fn web_template_begin() {
-    sim().templates.clear();
+pub extern "C" fn web_topology() -> f64 {
+    let s = sim();
+    for (sp, out) in s.springs.iter().zip(scratch().chunks_exact_mut(4)) {
+        out[0] = sp.a as f64;
+        out[1] = sp.b as f64;
+        out[2] = if sp.kind == SpringKind::Radial { 0.0 } else { 1.0 };
+        out[3] = sp.elastic_tension(sp.rest * (1.0 + sp.base_strain));
+    }
+    s.springs.len() as f64
 }
 
-/// Measure one template cell on a fresh web and store it. Returns count.
+/// Current state; returns a pointer to web_frame_len() doubles.
+///
+/// 0 time s, 1 nodes, 2 springs, 3 estimate theta, 4 estimate r m,
+/// 5 confidence, 6 transverse contrast, 7 max |z| m, 8 c_transverse,
+/// 9 c_longitudinal, 10 library size, 11 capture radius m, 12 slack radial
+/// segments, 13 energy J, 14..22 leg longitudinal RMS N, 22..30 leg
+/// transverse RMS m, 30..38 sensor angles, 38 radius of the sensed ring m,
+/// 39 dt s, 46..50 theta_long, conf_long, theta_trans, conf_trans,
+/// 50 spider x, 51 spider y, 52 broken threads, 53 escape progress,
+/// 54 escaped, 55 signal-thread mode, 56 hunt state, 57 x, 58 y,
+/// 59 heading, 60 target theta, 61 target r, 62 outcome, 63 attempts,
+/// 64 successes, 65 class id, 66 class score, 67 peak Hz, 68 centroid Hz,
+/// 69 burstiness, 70 low-frequency share, 71 hunt confidence, 72 source x,
+/// 73 source y, 74 source kind; then x, y, z per node [m] from 80; then
+/// tension [N] (-1 when broken) per spring.
 #[no_mangle]
-pub extern "C" fn web_template_cell_add(r_frac: f64, theta_deg: f64) -> f64 {
-    let p = sim().p.clone();
-    let t = crate::template_cell(&p, r_frac * p.radius, theta_deg * PI / 180.0);
+pub extern "C" fn web_frame() -> *const f64 {
     let s = sim();
-    s.templates.push(t);
+    let out = frame();
+    out.clear();
+    out.resize(HEADER, 0.0);
+    let (theta, r, conf, contrast) = s.estimate();
+    out[0] = s.time;
+    out[1] = s.n as f64;
+    out[2] = s.springs.len() as f64;
+    out[3..7].copy_from_slice(&[theta, r, conf, contrast]);
+    out[7] = s.max_z();
+    out[8] = s.p.c_transverse();
+    out[9] = s.p.c_longitudinal();
+    out[10] = s.templates.len() as f64;
+    out[11] = s.p.radius;
+    out[12] = s.slack_radials() as f64;
+    out[13] = s.energy();
+    for leg in 0..8 {
+        out[14 + leg] = s.env_long[leg].sqrt();
+        out[22 + leg] = s.env_trans[leg].sqrt();
+        out[30 + leg] = s.sensor_angle[leg];
+    }
+    out[38] = s.p.ring_radius(s.p.sensor_ring());
+    out[39] = s.dt;
+    let (th_l, conf_l, th_t, conf_t, _) = s.cues();
+    out[46..50].copy_from_slice(&[th_l, conf_l, th_t, conf_t]);
+    out[50] = s.pos[s.spider_node][0];
+    out[51] = s.pos[s.spider_node][1];
+    out[52] = s.broken_count as f64;
+    out[53] = s.escape_progress;
+    out[54] = s.escaped as u8 as f64;
+    out[55] = s.p.signal_thread as u8 as f64;
+    let h = &s.hunt;
+    out[56..65].copy_from_slice(&[
+        h.state as f64, h.x, h.y, h.heading, h.target_theta, h.target_r,
+        h.outcome as f64, h.attempts as f64, h.successes as f64,
+    ]);
+    out[71] = h.conf;
+    let c = s.classify();
+    out[65..71].copy_from_slice(&[
+        c.kind_id as f64, c.confidence, c.features.peak_hz,
+        c.features.centroid_hz, c.features.burstiness, c.features.low_frac,
+    ]);
+    out[72] = s.source.x;
+    out[73] = s.source.y;
+    out[74] = match s.source.kind {
+        SourceKind::None => 0.0,
+        SourceKind::Prey => 1.0,
+        SourceKind::Buzz => 2.0,
+        SourceKind::Mate => 3.0,
+        SourceKind::Wind => 4.0,
+        SourceKind::Rain => 5.0,
+        SourceKind::Pluck => 6.0,
+    };
+    out.extend(s.pos.iter().flatten());
+    out.extend(s.springs.iter().map(|sp| if sp.alive { sp.tension } else { -1.0 }));
+    out.as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn web_frame_len() -> f64 {
+    frame().len() as f64
+}
+
+/// Spectrum of the strongest leg into scratch: band frequency [Hz],
+/// transverse amplitude [um], delta-tension amplitude [uN]. Returns the
+/// band count.
+#[no_mangle]
+pub extern "C" fn web_spectrum() -> f64 {
+    let (trans, long) = sim().strongest_leg_signal();
+    let buf = scratch();
+    let t = band_spectrum(&amplitude_spectrum(&trans));
+    let l = band_spectrum(&amplitude_spectrum(&long));
+    for b in 0..BANDS {
+        buf[b] = band_freq(b);
+        buf[BANDS + b] = t[b];
+        buf[2 * BANDS + b] = l[b];
+    }
+    BANDS as f64
+}
+
+/// Recent history of every leg into scratch: 8 x 512 transverse [um], then
+/// 8 x 512 delta-tension [uN], 1 kHz, oldest first, zero-padded at the
+/// front. Returns the number of valid samples per leg.
+#[no_mangle]
+pub extern "C" fn web_traces() -> f64 {
+    sim().copy_history(TRACE_LEN, scratch()) as f64
+}
+
+// ------------------------------------------------- template library
+
+fn write_template(t: &Template, out: &mut [f64]) {
+    out[0] = t.theta;
+    out[1] = t.r;
+    out[2..TEMPLATE_LEN].copy_from_slice(&t.pattern);
+}
+
+/// Library positions into scratch as (r / R, theta deg). Returns the count.
+#[no_mangle]
+pub extern "C" fn web_library_grid() -> f64 {
+    let grid = template_grid();
+    for (&(rf, theta), out) in grid.iter().zip(scratch().chunks_exact_mut(2)) {
+        out[0] = rf;
+        out[1] = theta.to_degrees();
+    }
+    grid.len() as f64
+}
+
+/// Current library into scratch, 18 doubles per template. Returns the count.
+#[no_mangle]
+pub extern "C" fn web_library_get() -> f64 {
+    let s = sim();
+    for (t, out) in s.templates.iter().zip(scratch().chunks_exact_mut(TEMPLATE_LEN)) {
+        write_template(t, out);
+    }
     s.templates.len() as f64
 }
 
+/// Replace the library with `count` templates read from scratch.
 #[no_mangle]
-pub extern "C" fn web_template_count() -> f64 {
-    sim().templates.len() as f64
+pub extern "C" fn web_library_set(count: f64) {
+    sim().templates = scratch()
+        .chunks_exact(TEMPLATE_LEN)
+        .take(count as usize)
+        .map(|c| {
+            let mut pattern = [0.0; 16];
+            pattern.copy_from_slice(&c[2..]);
+            Template { theta: c[0], r: c[1], pattern }
+        })
+        .collect();
 }
 
-
-/// Start the turn-and-run hunt (decisions from estimate() only, D15).
-/// Returns 1 if started, 0 if there is no point source to hunt.
+/// Restore the library shipped for the default web.
 #[no_mangle]
-pub extern "C" fn web_hunt_start() -> f64 {
-    if sim().start_hunt() { 1.0 } else { 0.0 }
+pub extern "C" fn web_library_default() {
+    sim().templates = default_templates();
 }
 
+// ------------------------------- experiment cells (run in workers)
+
+/// Measure one library template on a fresh web like the current one.
 #[no_mangle]
-pub extern "C" fn web_hunt_reset() {
-    sim().reset_hunt();
+pub extern "C" fn web_template_cell(r_frac: f64, theta_deg: f64) -> f64 {
+    let p = &sim().p;
+    let t = template_cell(p, r_frac * p.radius, theta_deg.to_radians());
+    write_template(&t, scratch());
+    TEMPLATE_LEN as f64
 }
 
-/// One geometry-sweep cell on fresh webs with current silk parameters.
-/// Writes [median_dir_err_deg, mean_dir_err_deg, silk_m, radial_silk_m,
-/// spiral_silk_m, nodes] into the buffer head, returns 6.
+/// Localise a standard prey on a fresh web, using the current library and
+/// estimator mode: direction error [deg], distance error [mm], estimated
+/// theta [rad] and r [m].
+#[no_mangle]
+pub extern "C" fn web_sweep_cell(r_frac: f64, theta_deg: f64) -> f64 {
+    let s = sim();
+    let lib = [Library { templates: s.templates.clone(), mode: s.estimator_mode }];
+    let l = localize_test(&s.p, &lib, r_frac * s.p.radius, theta_deg.to_radians())[0];
+    scratch()[..4].copy_from_slice(&[l.dir_err_deg, l.dist_err_m * 1e3, l.theta, l.r]);
+    4.0
+}
+
+/// Score one geometry: median and mean direction error [deg], total, radial
+/// and spiral silk [m].
 #[no_mangle]
 pub extern "C" fn web_geometry_cell(radials: f64, rings: f64, free_sector: f64) -> f64 {
-    let p = sim().p.clone();
-    let r = crate::geometry_cell(
-        &p,
+    let r = geometry_cell(
+        &sim().p,
         (radials as usize).clamp(8, 48),
-        (rings as usize).clamp(6, 26),
+        (rings as usize).clamp(8, 26),
         free_sector > 0.5,
     );
-    unsafe {
-        let buf = &mut *std::ptr::addr_of_mut!(BUFFER);
-        buf[0] = r.median_dir_err_deg;
-        buf[1] = r.mean_dir_err_deg;
-        buf[2] = r.silk_m;
-        buf[3] = r.radial_silk_m;
-        buf[4] = r.spiral_silk_m;
-        buf[5] = r.nodes as f64;
-        *std::ptr::addr_of_mut!(LEN) = 6;
-    }
-    6.0
+    scratch()[..5].copy_from_slice(&[
+        r.median_dir_err_deg, r.mean_dir_err_deg, r.silk_m, r.radial_silk_m, r.spiral_silk_m,
+    ]);
+    5.0
 }
 
-/// One classification cell: known source kind (UI ids) + variant 0..2 on a
-/// fresh web. Writes [true_id, pred_id, confidence, peak_hz, centroid_hz,
-/// burstiness, rms_uN, low_frac, high_frac] into the buffer head.
+/// Classify a known source: predicted id, rule score.
 #[no_mangle]
 pub extern "C" fn web_classify_cell(kind: f64, variant: f64) -> f64 {
-    let p = sim().p.clone();
-    let kind_id = (kind as u8).min(5);
-    let c = crate::classify_cell(&p, kind_id, variant as usize);
-    unsafe {
-        let buf = &mut *std::ptr::addr_of_mut!(BUFFER);
-        buf[0] = kind_id as f64;
-        buf[1] = c.kind_id as f64;
-        buf[2] = c.confidence;
-        buf[3] = c.features.peak_hz;
-        buf[4] = c.features.centroid_hz;
-        buf[5] = c.features.burstiness;
-        buf[6] = c.features.rms_un;
-        buf[7] = c.features.low_frac;
-        buf[8] = c.features.high_frac;
-        *std::ptr::addr_of_mut!(LEN) = 9;
-    }
-    9.0
+    let c = classify_cell(&sim().p, (kind as u8).min(5), variant as usize);
+    scratch()[..2].copy_from_slice(&[c.kind_id as f64, c.confidence]);
+    2.0
+}
+
+/// Start the turn-and-run hunt (decisions from estimate() only, D15).
+/// Returns 1 if started, 0 if there is no body to hunt.
+#[no_mangle]
+pub extern "C" fn web_hunt_start() -> f64 {
+    sim().start_hunt() as u8 as f64
 }

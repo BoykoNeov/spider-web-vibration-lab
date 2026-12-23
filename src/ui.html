@@ -3,1012 +3,1240 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spider-web vibration lab — orb web as a sensor network</title>
+<title>Spider-web vibration lab — an orb web as a sensor network</title>
 <style>
   :root{
-    --bg:#0a0e13; --panel:#11161e; --panel2:#161d28; --ink:#e8eef4; --mut:#93a3b5;
-    --acc:#ffb454; --acc2:#57c7ff; --good:#6fe3a5; --bad:#ff7a7a; --line:#243040;
+    color-scheme:dark;
+    --bg:#0a0d12; --panel:#11161d; --raised:#1a212b; --line:#28313d;
+    --ink:#e9edf2; --mut:#9aa7b5;
+    --source:#d28e05; --estimate:#338ced; --trans:#00a888; --long:#9887ef;
+    --good:#53c556; --bad:#eb6263;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:radial-gradient(1200px 800px at 30% -10%,#16202e 0%,var(--bg) 55%);
-    color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-  header{padding:18px 22px 6px}
-  h1{margin:0;font-size:26px;letter-spacing:.2px}
-  h1 .web{color:var(--acc)}
-  .sub{color:var(--mut);max-width:980px;margin-top:4px}
-  .sub b{color:var(--ink)}
-  main{display:grid;grid-template-columns:minmax(340px,1.25fr) minmax(300px,.85fr);gap:16px;padding:14px 22px}
-  @media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:10px}
-    .ctl{grid-template-columns:110px minmax(0,1fr) 64px}
-    select{min-width:0;max-width:100%}}
-  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
-    border-radius:14px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
-  .card h2{margin:0 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.12em;color:var(--mut)}
-  canvas#web{width:100%;aspect-ratio:1/1;display:block;border-radius:10px;cursor:crosshair;
-    background:radial-gradient(closest-side,#101722 0%,#0a0e13 78%)}
-  .hint{color:var(--mut);font-size:13px;margin-top:8px;min-height:38px}
-  .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-  button{background:#1b2534;color:var(--ink);border:1px solid var(--line);border-radius:9px;
-    padding:7px 12px;cursor:pointer;font:inherit;font-size:14px}
-  button:hover{border-color:var(--acc2)}
-  button.on{background:var(--acc);color:#1a1206;border-color:var(--acc);font-weight:600}
-  button:disabled{opacity:.45;cursor:wait}
-  .ctl{display:grid;grid-template-columns:150px 1fr 74px;align-items:center;gap:10px;margin:7px 0}
-  .ctl label{color:var(--mut);font-size:13.5px}
-  .ctl output{text-align:right;font-variant-numeric:tabular-nums;font-size:13.5px}
-  input[type=range]{width:100%;accent-color:var(--acc)}
-  .chk{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0;color:var(--mut);font-size:14px}
-  .chk label{display:flex;gap:6px;align-items:center;cursor:pointer}
-  .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
-  .stat{background:#0d131c;border:1px solid var(--line);border-radius:10px;padding:9px 11px}
-  .stat .k{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.09em}
-  .stat .v{font-size:19px;font-variant-numeric:tabular-nums;margin-top:2px}
-  .stat .v small{font-size:12.5px;color:var(--mut)}
-  .bar{height:8px;background:#0d131c;border:1px solid var(--line);border-radius:5px;overflow:hidden}
-  .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc2),var(--acc));width:0%}
-  .legs{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;align-items:end;height:74px;margin-top:6px}
-  .leg{display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}
-  .leg .col{width:100%;background:linear-gradient(180deg,var(--acc),#b96a1e);border-radius:4px 4px 0 0;min-height:2px}
-  .leg span{font-size:11px;color:var(--mut)}
-  canvas.small{width:100%;height:110px;display:block;background:#0d131c;border:1px solid var(--line);border-radius:10px}
-  .foot{padding:4px 22px 26px;color:var(--mut);font-size:13.5px;max-width:1080px}
-  .foot b{color:var(--ink)}
-  #status{color:var(--acc);min-height:20px;font-size:13.5px}
-  .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--mut);font-size:12.5px;margin-top:6px}
-  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px;margin-right:5px}
-  #tip{position:fixed;z-index:50;max-width:290px;background:#1c2735;color:var(--ink);
-    border:1px solid var(--line);border-radius:9px;padding:8px 11px;font-size:13px;line-height:1.4;
-    box-shadow:0 8px 24px rgba(0,0,0,.5);pointer-events:none;opacity:0;transition:opacity .15s}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  h1{font-size:18px;margin:0;font-weight:650}
+  h2{font-size:14px;margin:0 0 10px;font-weight:650}
+  h3{font-size:13px;margin:0;font-weight:600}
+  p{margin:0}
+  a{color:#6aabf1}
+  .mut{color:var(--mut)}
+  .num{font-variant-numeric:tabular-nums}
+  header{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:12px 18px;
+    border-bottom:1px solid var(--line)}
+  header p{color:var(--mut);flex:1 1 320px}
+  .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  button,select{background:var(--raised);color:var(--ink);border:1px solid var(--line);
+    border-radius:7px;padding:6px 11px;font:inherit;cursor:pointer}
+  button:hover:not(:disabled),select:hover{border-color:#50606f}
+  button:disabled{opacity:.45;cursor:default}
+  button.primary{background:#2370cd;border-color:#2370cd;color:#fff;font-weight:600}
+  button[aria-pressed=true],button[aria-checked=true]{background:#e9edf2;color:#10151b;
+    border-color:#e9edf2;font-weight:600}
+  :focus-visible{outline:2px solid #6aabf1;outline-offset:2px}
+  main{display:grid;gap:14px;padding:14px 18px;align-items:start;
+    grid-template-columns:290px minmax(420px,1fr) 370px;
+    grid-template-areas:"ctl web sense" "exp exp exp"}
+  #col-ctl{grid-area:ctl} #col-web{grid-area:web} #col-sense{grid-area:sense}
+  #card-exp{grid-area:exp}
+  .col{display:grid;gap:14px;min-width:0}
+  @media(max-width:1180px){main{grid-template-columns:minmax(0,1fr) 350px;
+    grid-template-areas:"web sense" "ctl ctl" "exp exp"}
+    #col-ctl{grid-template-columns:1fr 1fr;align-items:start}}
+  @media(max-width:800px){main{grid-template-columns:minmax(0,1fr);padding:10px;
+    grid-template-areas:"web" "sense" "ctl" "exp"}
+    #col-ctl{grid-template-columns:minmax(0,1fr)}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+  #stage{position:relative;width:100%;aspect-ratio:1/1;max-height:calc(100vh - 190px);min-height:320px}
+  #web{position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:8px;
+    background:#0b0f15;cursor:crosshair;touch-action:pan-y}
+  .hud{position:absolute;pointer-events:none;font-size:12.5px;color:var(--mut)}
+  #hud-tl{left:12px;top:10px} #hud-tr{right:12px;top:10px;text-align:right}
+  #scale{left:12px;bottom:10px;width:210px}
+  #scale-bar{height:8px;border-radius:4px;margin:3px 0}
+  #scale-ticks{display:flex;justify-content:space-between}
+  #key{right:12px;bottom:10px;text-align:right;line-height:1.7}
+  .sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+  .sw.ring{background:none;border:2px solid var(--estimate)}
+  @media(max-width:600px){#scale{width:120px}#hud-tl,#hud-tr{font-size:11.5px}#scale-ticks span:nth-child(2){display:none}}
+  #hint{min-height:42px;color:var(--mut);margin-top:10px}
+  #status{min-height:20px;margin-top:4px}
+  .ctl{display:grid;grid-template-columns:1fr auto;gap:1px 10px;margin:9px 0}
+  .ctl output{font-variant-numeric:tabular-nums}
+  .ctl label{color:var(--mut)}
+  .ctl input[type=range]{grid-column:1/-1;width:100%;margin:0;accent-color:#6aabf1;height:20px}
+  .chk{display:flex;gap:8px;align-items:flex-start;margin:7px 0;cursor:pointer}
+  .chk input{accent-color:#338ced;margin:3px 0 0}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .stats .k{color:var(--mut);font-size:12.5px}
+  .stats .v{font-size:23px;font-weight:600;line-height:1.25}
+  .stats .v small{font-size:13px;font-weight:400;color:var(--mut)}
+  .plot{width:100%;display:block}
+  .plothead{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 4px;gap:8px}
+  .plothead span{color:var(--mut);font-size:12.5px}
+  #polar{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  #polar figcaption{font-size:12.5px;color:var(--mut);text-align:center}
+  figure{margin:0}
+  #classify{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+  #stale{display:none;margin-top:10px;padding:8px 10px;border:1px solid #7a5a12;border-radius:7px}
+  #stale.on{display:block}
+  .meter{height:6px;background:var(--raised);border-radius:3px;overflow:hidden;margin-top:4px}
+  .meter i{display:block;height:100%;width:0;background:#6aabf1}
+  #exp-grid{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px}
+  @media(max-width:800px){#exp-grid{grid-template-columns:minmax(0,1fr)}}
+  .exp{display:grid;gap:4px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .exp:last-child{border:0}
+  .exp p{color:var(--mut);font-size:13px}
+  .exp button{justify-self:start}
+  #results{min-height:200px;overflow-x:auto}
+  table{border-collapse:collapse;font-size:13px}
+  th,td{padding:4px 9px;text-align:right;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+  th{color:var(--mut);font-weight:500}
+  td.cell{min-width:46px;text-align:center;border:2px solid var(--panel);border-radius:4px}
+  details{margin-top:10px} summary{cursor:pointer;color:var(--mut)}
+  .pair{display:flex;flex-wrap:wrap;gap:26px}
+  #tip{position:fixed;z-index:50;max-width:290px;background:#26303c;border:1px solid #3b4856;
+    border-radius:7px;padding:7px 10px;font-size:13px;pointer-events:none;opacity:0;transition:opacity .12s;
+    box-shadow:0 6px 20px rgba(0,0,0,.45)}
   #tip.on{opacity:1}
-  .tour-outline{outline:2px solid var(--acc);outline-offset:3px;border-radius:14px}
-  #tour{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:60;
-    width:min(560px,calc(100vw - 24px));background:#1c2735;border:1px solid var(--acc);
-    border-radius:14px;padding:14px 16px;box-shadow:0 14px 40px rgba(0,0,0,.6);display:none}
+  .tour-outline{outline:2px solid #e9edf2;outline-offset:3px}
+  #tour{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:60;display:none;
+    width:min(540px,calc(100vw - 24px));background:#26303c;border:1px solid #50606f;border-radius:10px;
+    padding:14px 16px;box-shadow:0 12px 36px rgba(0,0,0,.6)}
   #tour.on{display:block}
-  #tour h3{margin:0 0 6px;font-size:16px}
-  #tour p{margin:0;color:var(--mut);font-size:14px}
-  #tour .row{justify-content:space-between;align-items:center;margin:10px 0 0}
-  #tour-count{color:var(--mut);font-size:13px}
-  table.exp{border-collapse:collapse;font-size:12.5px;margin-top:10px;width:100%}
-  table.exp th,table.exp td{border:1px solid var(--line);padding:4px 6px;text-align:right;
-    font-variant-numeric:tabular-nums}
-  table.exp th{color:var(--mut);font-weight:600}
-  table.exp tr.pareto td{background:rgba(111,227,165,.13)}
-  table.exp td.diag{background:rgba(111,227,165,.18);font-weight:700}
-  #exp-results{overflow-x:auto}
-  #classify{margin-top:10px;color:var(--mut);font-size:13.5px;min-height:20px}
-  #hunt-status{min-height:40px;color:var(--mut);font-size:13.5px;margin-top:8px}
+  #tour .row{justify-content:space-between;margin-top:10px}
+  footer{padding:2px 18px 26px;color:var(--mut);max-width:1000px}
+  @media(prefers-reduced-motion:reduce){#tip{transition:none}}
 </style>
 </head>
 <body>
 <header>
-  <h1><span class="web">🕸 Spider-web</span> vibration lab</h1>
-  <div class="sub">An orb web as a <b>sensor network</b>: stiff radial threads carry vibrations to the hub,
-  the sticky capture spiral couples and damps them, and the spider reads <b>eight leg sensors</b>.
-  Direction comes from comparing vibration amplitude between legs; distance from the
-  transverse/longitudinal amplitude ratio (Mortimer et al. 2019). One Rust core runs this page,
-  the Windows desktop app and the validation CLI. <b>Click the web to drop prey there.</b></div>
+  <h1>Spider-web vibration lab</h1>
+  <p>A spider feels its web through eight legs. Click the web to drop prey, and see where the spider thinks it landed.</p>
   <div class="row">
-    <button id="tour-btn">🧭 Guided tour</button>
-    <button id="share">🔗 Copy share link</button>
-    <button id="save">💾 Save scenario JSON</button>
-    <button id="load">📂 Load scenario JSON</button>
-    <input type="file" id="load-file" accept=".json,application/json" style="display:none">
+    <button id="tour-btn">Guided tour</button>
+    <button id="share" data-tip="Copy a link that reproduces this source, web and estimator.">Copy link</button>
+    <button id="save" data-tip="Download the current scenario as a JSON file.">Save</button>
+    <button id="load" data-tip="Open a scenario JSON file. A file that is not valid changes nothing.">Open</button>
+    <input type="file" id="load-file" accept=".json,application/json" hidden>
   </div>
 </header>
 
 <main>
-  <section class="card" id="card-web">
-    <h2>The web — colour = tension, glow + offset = transverse oscillation (exaggerated, see slider)</h2>
-    <canvas id="web" width="900" height="900"></canvas>
-    <div class="legend">
-      <span><i class="dot" style="background:#ffb454"></i>prey / source (true)</span>
-      <span><i class="dot" style="background:#57c7ff"></i>spider's estimate</span>
-      <span><i class="dot" style="background:#e8eef4"></i>spider + legs</span>
-      <span>threads: blue → amber → red as tension rises above prestress</span>
-    </div>
-    <div class="hint" id="hint">A fly is struggling in the web. Watch the leg bars: the pattern of
-    amplitudes across the eight legs is the spider's only information about where it is.</div>
-    <div id="status"></div>
-  </section>
-
-  <section>
-    <div class="card" id="card-scenario">
-      <h2>Scenario</h2>
-      <div class="row" id="scenarios">
-        <button data-k="1" class="on">🪰 Prey struggle</button>
-        <button data-k="2">🐝 Wing buzz</button>
-        <button data-k="3">💌 Mate plucks</button>
-        <button data-k="4">🌬 Wind</button>
-        <button data-k="5">🌧 Rain</button>
-        <button data-k="6">👆 Pluck</button>
-        <button data-k="0">Silence</button>
+  <div class="col" id="col-web">
+    <section class="card" id="card-web" aria-label="The web">
+      <div class="row" id="scenarios" role="radiogroup" aria-label="Vibration source" style="margin-bottom:10px"></div>
+      <div id="stage">
+        <canvas id="web" aria-label="Animated orb web. Click to place the source, drag to rotate."></canvas>
+        <div class="hud num" id="hud-tl"></div>
+        <div class="hud num" id="hud-tr"></div>
+        <div class="hud" id="scale"><span id="scale-title"></span><div id="scale-bar"></div><div id="scale-ticks" class="num"></div></div>
+        <div class="hud" id="key"><span><i class="sw" style="background:var(--source)"></i>source</span><br>
+          <span><i class="sw ring"></i>spider's estimate</span></div>
       </div>
-      <div class="ctl"><label>Slow motion</label>
-        <input type="range" id="slowmo" min="2" max="80" step="1" value="14"><output id="o-slowmo"></output></div>
-      <div class="ctl"><label>Motion exaggeration</label>
-        <input type="range" id="motionx" min="1" max="24" step="1" value="4"><output id="o-motionx"></output></div>
-      <div class="ctl"><label>Prey mass</label>
-        <input type="range" id="mass" min="10" max="600" step="5" value="80"><output id="o-mass"></output></div>
-      <div class="ctl"><label>Struggle / buzz freq</label>
-        <input type="range" id="freq" min="5" max="260" step="1" value="35"><output id="o-freq"></output></div>
-      <div class="ctl"><label>Force</label>
-        <input type="range" id="force" min="0.02" max="2" step="0.01" value="0.35"><output id="o-force"></output></div>
-    </div>
+      <div class="row" style="margin-top:10px">
+        <button id="play" data-tip="Pause or resume (space bar).">Pause</button>
+        <button id="hunt" class="primary" data-tip="The spider listens for 0.18 s, turns to where it thinks the prey is and runs there. It never sees the true position. Within 30 mm it grabs.">Start hunt</button>
+        <button id="cut" data-tip="Cut the radial thread that leads to the source and watch the estimate shift.">Cut radial</button>
+        <button id="heal" data-tip="Mend all threads and settle the web. The source stays.">Mend web</button>
+        <span style="flex:1"></span>
+        <label class="mut" for="colour">Colour by</label>
+        <select id="colour" data-tip="Motion: how far each thread swings, on a logarithmic scale. Tension: the load it carries. Tension change: how far that load is from rest.">
+          <option value="motion">Motion</option>
+          <option value="tension">Tension</option>
+          <option value="change">Tension change</option>
+        </select>
+        <button id="view" aria-pressed="false" data-tip="Switch between the front view and a tilted one. You can also drag the web to rotate it.">Tilt</button>
+      </div>
+      <p id="hint"></p>
+      <p id="status" role="status"></p>
+    </section>
+  </div>
 
-    <div class="card" id="card-estimate" style="margin-top:16px">
-      <h2>Spider's estimate vs truth</h2>
+  <div class="col" id="col-sense">
+    <section class="card" id="card-estimate">
+      <h2>Where the spider thinks it is</h2>
       <div class="stats">
-        <div class="stat"><div class="k">Direction error</div><div class="v" id="st-dir">–</div></div>
-        <div class="stat"><div class="k">Distance error</div><div class="v" id="st-dist">–</div></div>
-        <div class="stat"><div class="k">Estimated position</div><div class="v" id="st-est">–</div></div>
-        <div class="stat"><div class="k">Confidence</div><div class="v" id="st-conf">–</div></div>
+        <div data-tip="Angle between the estimated and true direction, seen from the hub."><div class="k">Direction off by</div><div class="v" id="st-dir">–</div></div>
+        <div data-tip="Difference between estimated and true distance from the hub."><div class="k">Distance off by</div><div class="v" id="st-dist">–</div></div>
+        <div data-tip="How well the leg pattern matches anything the spider knows, 0 to 1. Not a probability."><div class="k">Confidence</div><div class="v" id="st-conf">–</div></div>
       </div>
-      <div style="margin-top:10px;color:var(--mut);font-size:13px">
-        Direction cues — longitudinal (tension) dipole: <b id="cue-l" style="color:var(--ink)">–</b> ·
-        transverse dipole: <b id="cue-t" style="color:var(--ink)">–</b><br>
-        Wave speeds — transverse <b id="c-t" style="color:var(--ink)">–</b> · longitudinal
-        <b id="c-l" style="color:var(--ink)">–</b> · sim time <b id="st-time" style="color:var(--ink)">0.00 s</b>
+      <div id="stale"><span id="stale-text"></span>
+        <button id="stale-btn" style="margin-top:6px">Measure library for this web</button></div>
+    </section>
+    <section class="card" id="card-legs">
+      <h2>What the legs feel</h2>
+      <div id="polar">
+        <figure data-tip="Out-of-plane swing at each leg. The lopsidedness gives direction; its sharpness fades with distance.">
+          <canvas class="plot" id="polar-t" style="aspect-ratio:1/1"></canvas><figcaption id="cap-t"></figcaption></figure>
+        <figure data-tip="Tension fluctuation in the thread under each leg. Sharp when the prey sits on a thread that a leg holds, unreliable between legs.">
+          <canvas class="plot" id="polar-l" style="aspect-ratio:1/1"></canvas><figcaption id="cap-l"></figcaption></figure>
       </div>
-      <h2 style="margin-top:14px">Leg sensors — Δtension RMS per leg</h2>
-      <div class="legs" id="legs"></div>
-      <h2 style="margin-top:12px">Leg tension spectrum</h2>
-      <canvas class="small" id="spec" width="640" height="220"></canvas>
-      <div id="classify">Classifier: listening…</div>
-    </div>
+      <div class="row" style="margin-top:12px" role="radiogroup" aria-label="Signal shown below">
+        <button id="ch-t" role="radio" aria-checked="true">Swing</button>
+        <button id="ch-l" role="radio" aria-checked="false">Tension</button>
+      </div>
+      <div class="plothead"><h3 id="trace-title">Leg signals</h3><span id="trace-scale" class="num"></span></div>
+      <canvas class="plot" id="traces" style="height:190px"></canvas>
+      <div class="plothead"><h3>Spectrum, strongest leg</h3><span id="spec-peak" class="num"></span></div>
+      <canvas class="plot" id="spec" style="height:120px"></canvas>
+      <div id="classify" data-tip="Fixed rules on the spectrum and spikiness of the leg signal. The score rates the rule that fired; it is not a probability."></div>
+    </section>
+  </div>
 
-    <div class="card" id="card-hunt" style="margin-top:16px">
-      <h2>Hunt game — turn and run</h2>
-      <div class="row"><button id="hunt">🕷 Start hunt</button></div>
-      <div id="hunt-status">The spider listens, turns toward its <b>estimated</b> direction and
-      runs to the estimated point — it never sees the true prey position. Grab radius 30 mm;
-      the prey escape meter is the timer. Try it in signal-thread mode.</div>
-    </div>
+  <div class="col" id="col-ctl">
+    <section class="card" id="card-source">
+      <h2 id="source-title">Source</h2>
+      <div id="source-ctl"></div>
+      <div id="time-ctl"></div>
+      <label class="chk" data-tip="Pitch follows the spectrum peak (two octaves up), loudness the leg signal, stereo the estimated direction. Snapping threads click."><input type="checkbox" id="sound"> Hear the leg signals</label>
+      <div data-tip="Struggling loosens the prey, and broken capture threads speed that up. At 100% it tears free.">
+        <div class="ctl" style="margin-bottom:0"><label>Prey escape</label><output id="o-escape">0%</output></div>
+        <div class="meter"><i id="escapebar"></i></div></div>
+    </section>
+    <section class="card" id="card-silk">
+      <h2>Web and silk</h2>
+      <div id="silk-ctl"></div>
+      <div id="silk-chk"></div>
+      <p class="mut num" id="speeds" style="margin:10px 0"></p>
+      <button id="defaults" data-tip="Return every web and silk setting to its default.">Default web</button>
+    </section>
+    <section class="card" id="card-est">
+      <h2>Estimator</h2>
+      <select id="estmode" style="width:100%" aria-label="Estimator" data-tip="Dipole: compare amplitudes around the legs. Library: match the pattern to ones measured at known positions. Both: blend the two by confidence.">
+        <option value="2">Dipole and library</option>
+        <option value="0">Dipole only</option>
+        <option value="1">Library only</option>
+      </select>
+      <label class="chk"><input type="checkbox" id="showest" checked> Show the estimate on the web</label>
+    </section>
+  </div>
 
-    <div class="card" id="card-silk" style="margin-top:16px">
-      <h2>Web &amp; silk</h2>
-      <div class="ctl"><label>Radial tension</label>
-        <input type="range" id="tension" min="60" max="1200" step="10" value="300"><output id="o-tension"></output></div>
-      <div class="ctl"><label>Silk stiffness E</label>
-        <input type="range" id="emod" min="0.5" max="14" step="0.1" value="6"><output id="o-emod"></output></div>
-      <div class="ctl"><label>Humidity (supercontraction)</label>
-        <input type="range" id="hum" min="0" max="100" step="1" value="0"><output id="o-hum"></output></div>
-      <div class="ctl"><label>Spiral damping ζ</label>
-        <input type="range" id="zeta" min="0.02" max="1" step="0.01" value="0.3"><output id="o-zeta"></output></div>
-      <div class="ctl"><label>Radial threads</label>
-        <input type="range" id="radials" min="12" max="40" step="1" value="28"><output id="o-radials"></output></div>
-      <div class="ctl"><label>Web radius</label>
-        <input type="range" id="radius" min="80" max="300" step="5" value="160"><output id="o-radius"></output></div>
-      <div class="chk">
-        <label><input type="checkbox" id="gravity" checked> gravity (vertical web)</label>
-        <label><input type="checkbox" id="sector"> free sector (Zygiella)</label>
-        <label><input type="checkbox" id="showest" checked> show estimate</label>
-        <label><input type="checkbox" id="signal"> signal thread (retreat)</label>
-        <label><input type="checkbox" id="failure" checked> thread failure / escape</label>
-        <label><input type="checkbox" id="sound"> 🔊 sonify leg signals</label>
-        <label><input type="checkbox" id="glue" checked> glue-droplet spiral microstructure</label>
+  <section class="card" id="card-exp">
+    <h2>Experiments</h2>
+    <div id="exp-grid">
+      <div>
+        <div class="exp"><button id="library">Measure leg-pattern library</button>
+          <p>96 prey positions on the current web. Needed after you change the web, or the spider reads it with the wrong map.</p></div>
+        <div class="exp"><button id="sweep">Map localisation accuracy</button>
+          <p>36 positions between the library's. Draws a line from each true position to the estimate.</p></div>
+        <div class="exp"><button id="geometry">Compare web geometries</button>
+          <p>24 webs: direction error against the silk each one costs.</p></div>
+        <div class="exp"><button id="classifyexp">Test source recognition</button>
+          <p>36 known sources, half of them never used to set the rules.</p></div>
       </div>
-      <div class="ctl"><label>Estimator</label>
-        <select id="estmode" style="background:#1b2534;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px">
-          <option value="2" selected>Fused dipole + template</option>
-          <option value="0">Dipole only (Mortimer cues)</option>
-          <option value="1">Template matching only</option>
-        </select><output id="o-templates"></output></div>
-      <div style="color:var(--mut);font-size:13px;margin-top:6px">
-        Broken threads: <b id="broken" style="color:var(--ink)">0</b> · prey escape
-        <span class="bar" style="display:inline-block;width:130px;vertical-align:middle"><i id="escapebar"></i></span>
-        <b id="escapestate" style="color:var(--ink)"></b></div>
-      <div class="row">
-        <button id="rebuild">Rebuild web</button>
-        <button id="cut">✂ Cut radial to prey</button>
-        <button id="heal">Heal / reset</button>
+      <div>
+        <div id="progress" hidden>
+          <div class="row"><span id="prog-text" class="num"></span><button id="cancel">Cancel</button></div>
+          <div class="meter"><i id="prog"></i></div></div>
+        <div id="results"><p class="mut">Results appear here. The web keeps running meanwhile.</p></div>
       </div>
-    </div>
-
-    <div class="card" id="card-exp" style="margin-top:16px">
-      <h2>Experiments</h2>
-      <div class="row">
-        <button id="calib">Calibrate estimator</button>
-        <button id="templates">Build template library</button>
-        <button id="sweep">Localisation accuracy map</button>
-        <button id="geometry">Web geometry optimisation</button>
-        <button id="classifyexp">Classification confusion matrix</button>
-      </div>
-      <div id="exp-results"></div>
-      <div class="bar"><i id="prog"></i></div>
-      <div class="hint" id="exp-hint">Calibration runs a standard prey at five distances in four
-      sectors and records the transverse/longitudinal ratio the distance estimate inverts.
-      The template library measures the full 8-leg amplitude pattern at 48 positions;
-      matching against it captures the web's anisotropy that a dipole fit cannot.
-      The accuracy map then tests the estimator on a grid of true positions
-      (dots on the web: green = direction error &lt; 10°, red = &gt; 45°).
-      Geometry optimisation sweeps radial/ring counts and the free sector, scoring dipole
-      direction error against total silk length (Pareto rows highlighted).
-      The confusion matrix runs 18 known sources through the rule-based classifier.</div>
     </div>
   </section>
 </main>
 
-<div class="foot">
-  <b>How to read it.</b> Longitudinal waves (along the thread, ~2 km/s) reach the hub in tens of
-  microseconds; transverse waves (~170 m/s, set by tension) take about a millisecond and lose more
-  energy at every spiral junction — so their relative amplitude at the legs shrinks with prey
-  distance. Gravity matters: the sagging vertical web couples transverse motion into tension
-  fluctuations the legs can feel. Try humidity at 100% (supercontraction: wet dragline loses most of
-  its stiffness), cutting the radial that points at the prey, or the Zygiella free sector, then
-  re-run the accuracy map. Physics, anchors and caveats: <b>docs/PHYSICS.md</b> in the archive;
-  <b>spiderweb validate</b> prints the anchor table.
-</div>
+<footer>
+  <p>The web is a prestressed mass–spring network solved at microsecond steps, so slow motion shows computed waves, not an animation.
+  Tension pulses run along a radial at about 2 km/s, swings at about 170 m/s. Eight legs compare the two to find the prey, following
+  <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6544882/">Mortimer et al. (2019)</a>. Equations, checks and limits are in
+  <a href="https://github.com/BoykoNeov/spider-web-vibration-lab/blob/main/docs/PHYSICS.md">docs/PHYSICS.md</a>.</p>
+</footer>
 
+<div id="tip" role="tooltip"></div>
 <div id="tour" role="dialog" aria-label="Guided tour">
-  <h3 id="tour-title"></h3><p id="tour-text"></p>
-  <div class="row">
-    <span id="tour-count"></span>
-    <span>
-      <button id="tour-back">← Back</button>
-      <button id="tour-next">Next →</button>
-      <button id="tour-close">Close ✕</button>
-    </span>
-  </div>
+  <h2 id="tour-title" style="margin-bottom:6px"></h2><p id="tour-text"></p>
+  <div class="row"><span id="tour-count" class="mut num"></span>
+    <span class="row"><button id="tour-back">Back</button><button id="tour-next" class="primary">Next</button>
+    <button id="tour-close">Close</button></span></div>
 </div>
 
 <script>
 "use strict";
 const WASM_B64 = "__WASM_B64__";
 const $ = id => document.getElementById(id);
-const deg360 = rad => ((rad * 180 / Math.PI) % 360 + 360) % 360; // display in [0,360)
-let W = null, mem = null;
-const state = { kind: 1, x: 0.09, y: 0.05, estTheta: 0, estR: 0.1, conf: 0, sweep: [], busy: false };
-const HINTS = {
-  1: "A fly is struggling in the web. Watch the leg bars: the pattern of amplitudes across the eight legs is the spider's only information about where it is.",
-  2: "Wing buzz: continuous, higher frequency. The spectrum peak sharpens — frequency content is how spiders tell prey from wind and mates.",
-  3: "A male at the web edge plucks a radial in a courtship rhythm. Note how clean the direction cue is from the edge.",
-  4: "Wind: distributed, low-frequency, no point source. The estimate should wander with low confidence — there is nothing to localise.",
-  5: "Rain: random droplet impulses. Brief, broadband, everywhere — mostly noise the spider must ignore.",
-  6: "A single pluck. Watch the transverse wavefront crawl hub-ward at ~170 m/s while the tension signal arrives almost instantly.",
-  0: "Silence. The web still sags under gravity; leg sensors read only the prestress they already know.",
-};
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const COL = { source: css("--source"), est: css("--estimate"), trans: css("--trans"), long: css("--long"),
+  ink: css("--ink"), mut: css("--mut"), line: css("--line"), panel: css("--panel") };
+const TAU = 2 * Math.PI, DEG = 180 / Math.PI;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const HEADER = 80, FRAME_RATIO = 1.18;
+const fmt = v => v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v >= 0.1 ? v.toFixed(2) : v > 0 ? v.toPrecision(1) : "0";
 
-async function loadWasm() {
-  const bytes = Uint8Array.from(atob(WASM_B64), c => c.charCodeAt(0));
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  W = instance.exports;
-  mem = W.memory;
+// ---------------------------------------------------------------- sources
+const KINDS = {
+  1: { name: "Struggling prey", cls: "struggling prey", preset: { mass: 80, freq: 35, force: 0.35, impact: 0, slowmo: 14 },
+    hint: "A fly struggles in bursts. Its swings reach the legs unevenly, and that pattern is all the spider has to go on. Raise the landing speed and click again: the bounce can make a fly sound like a courting male." },
+  2: { name: "Wing buzz", cls: "wing buzz", preset: { mass: 80, freq: 150, force: 0.35, impact: 0, slowmo: 14 },
+    hint: "A steady high tone. The fly's own weight holds it nearly still at this frequency, so the signal is small but its spectrum has one sharp line." },
+  3: { name: "Courting male", cls: "courting male", preset: { mass: 80, freq: 6, force: 0.35, impact: 0, slowmo: 14 },
+    hint: "A male at the edge tugs the web in a slow, regular rhythm. The female must not mistake him for prey." },
+  4: { name: "Wind", cls: "wind", preset: { mass: 80, freq: 35, force: 0.35, impact: 0, slowmo: 14 },
+    hint: "Air drag moves every thread at once. The swings are large but slow and come from no single point." },
+  5: { name: "Rain", cls: "rain", preset: { mass: 80, freq: 35, force: 0.35, impact: 0, slowmo: 30 },
+    hint: "Drizzle drops strike at random: short spikes with no preferred frequency." },
+  6: { name: "Single pluck", cls: "pluck", preset: { mass: 80, freq: 35, force: 0.03, impact: 0, slowmo: 600 },
+    hint: "One half-millisecond touch, repeated so you can watch the swing spread from thread to thread. The tension pulse has already reached the hub." },
+  0: { name: "Silence", cls: "silence", preset: { mass: 80, freq: 35, force: 0.35, impact: 0, slowmo: 14 },
+    hint: "Nothing moves. The threads above the hub carry the spider's weight; the ones below are close to slack." },
+};
+const ORDER = [1, 2, 3, 4, 5, 6, 0];
+const isBody = k => k === 1 || k === 2 || k === 3;
+const isPoint = k => isBody(k) || k === 6;
+
+// ---------------------------------------------------------------- controls
+// id: [label, min, max, step, default, format, tip]
+const SLIDERS = {
+  mass: ["Body mass", 10, 600, 5, 80, v => v + " mg", "Heavier bodies move less at high frequency and sag the web more."],
+  freq: ["Frequency", 2, 260, 1, 35, v => v + " Hz", "Struggle or wing-beat frequency; for the male, tugs per second."],
+  force: ["Force", 0.01, 2, 0.01, 0.35, v => state.kind === 4 ? (+v).toFixed(2) + " m/s" : (+v).toFixed(2) + " mN", "Peak force on the web, or gust speed for wind. A radial thread is pre-tensioned to 0.3 mN."],
+  impact: ["Landing speed", 0, 2, 0.05, 0, v => (+v).toFixed(2) + " m/s", "Speed at which the prey hits the web when you click. The bounce that follows is slow and strong, and can drown out the struggle."],
+  slowmo: ["Slow motion", 0, 100, 1, 17, () => Math.round(slowFactor()) + "× slower", "How much slower than real time. A swing crosses the web in about a millisecond."],
+  motionx: ["Motion exaggeration", 0, 100, 1, 0, v => +v === 0 ? "auto, ×" + fmt(state.gain) : "×" + v, "How much the drawing magnifies the swing. The physics does not change."],
+  tension: ["Radial tension", 60, 1200, 10, 300, v => v + " µN", "Tighter threads carry swings faster: speed is √(tension / mass per length)."],
+  emod: ["Silk stiffness", 0.5, 14, 0.1, 6, v => (+v).toFixed(1) + " GPa", "Young's modulus of the radial silk. It sets the speed of tension pulses."],
+  hum: ["Humidity", 0, 100, 1, 0, v => v + "%", "Wet dragline silk supercontracts and loses most of its stiffness and tension."],
+  zeta: ["Spiral damping", 0.02, 1, 0.01, 0.3, v => (+v).toFixed(2), "Internal damping of the sticky spiral, as a fraction of critical."],
+  spider: ["Spider mass", 50, 1000, 10, 300, v => v + " mg", "A heavy spider pulls the lower threads slack. Slack threads carry nothing."],
+  radials: ["Radial threads", 12, 40, 1, 28, v => v, "More radials give the legs a finer picture."],
+  rings: ["Spiral turns", 8, 26, 1, 17, v => v, "Turns of the sticky spiral. The legs stay about 30 mm from the hub."],
+  radius: ["Web radius", 80, 300, 5, 160, v => v + " mm", "Radius of the capture area."],
+};
+const CHECKS = {
+  gravity: ["Gravity (upright web)", true, "The spider and prey hang in the plane of the web. Without gravity the web is evenly tense and swings barely change the tension."],
+  sector: ["Free sector", false, "A wedge without sticky spiral, as Zygiella spiders build."],
+  signal: ["Wait in a retreat on a signal thread", false, "All eight legs hold one thread to a retreat outside the web. It tells the spider that something moves, but not where."],
+  failure: ["Threads can break", true, "Threads snap past their breaking strain or wear out under repeated overload."],
+  glue: ["Glue droplets", true, "The glue adds fast, lossy stiffness to the spiral. It damps stretching, not out-of-plane swing."],
+};
+const SOURCE_IDS = ["mass", "freq", "force", "impact"], TIME_IDS = ["slowmo", "motionx"];
+const SILK_IDS = ["tension", "emod", "hum", "zeta", "spider", "radials", "rings", "radius"];
+const state = { kind: 1, x: 0.09, y: 0.05, gain: 1, paused: false, yaw: 0, pitch: 0,
+  est: null, conf: 0, sweep: [], channel: "t", presets: {}, stale: false };
+for (const k of ORDER) state.presets[k] = { ...KINDS[k].preset };
+
+const slowFactor = () => 5 * 400 ** (+$("slowmo").value / 100);          // 5x .. 2000x
+const slowToSlider = f => Math.round(100 * Math.log(clamp(f, 5, 2000) / 5) / Math.log(400));
+function addSlider(parent, id) {
+  const [label, min, max, step, value, , tip] = SLIDERS[id];
+  const d = document.createElement("div");
+  d.className = "ctl"; d.dataset.tip = tip; d.id = "row-" + id;
+  d.innerHTML = `<label for="${id}">${label}</label><output id="o-${id}" for="${id}"></output>
+    <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}">`;
+  $(parent).appendChild(d);
 }
-function buf() {
-  const ptr = W.web_buffer();
-  return new Float64Array(W.memory.buffer, ptr, W.web_len());
+SOURCE_IDS.forEach(id => addSlider("source-ctl", id));
+TIME_IDS.forEach(id => addSlider("time-ctl", id));
+SILK_IDS.forEach(id => addSlider("silk-ctl", id));
+for (const [id, [label, on, tip]] of Object.entries(CHECKS)) {
+  const l = document.createElement("label");
+  l.className = "chk"; l.dataset.tip = tip;
+  l.innerHTML = `<input type="checkbox" id="${id}" ${on ? "checked" : ""}> ${label}`;
+  $("silk-chk").appendChild(l);
 }
-function rebuild() {
-  W.web_init(+$("radials").value, 17, +$("radius").value, +$("tension").value,
-    +$("emod").value, +$("zeta").value, +$("hum").value / 100,
-    $("sector").checked ? 1 : 0, $("gravity").checked ? 1 : 0,
-    $("signal").checked ? 1 : 0, $("failure").checked ? 1 : 0,
-    $("glue").checked ? 1 : 0);
-  W.web_set_estimator(+$("estmode").value);
-  $("o-templates").textContent = W.web_template_count() + " templates";
-  placeSource(false);
-  state.sweep = [];
-}
-function placeSource(impact = true) {
-  let x = state.x, y = state.y;
-  if (state.kind === 3) {
-    const r = Math.hypot(x, y) || 1, R = +$("radius").value / 1000 * 0.97;
-    x = x / r * R; y = y / r * R;
-  }
-  const freq = state.kind === 3 ? 6 : +$("freq").value;
-  W.web_set_source(state.kind, x * 1000, y * 1000, +$("mass").value, freq,
-    +$("force").value, impact && state.kind === 1 ? 0.8 : 0);
+for (const k of ORDER) {
+  const b = document.createElement("button");
+  b.textContent = KINDS[k].name; b.dataset.k = k;
+  b.setAttribute("role", "radio");
+  b.addEventListener("click", () => setKind(k));
+  $("scenarios").appendChild(b);
 }
 function outputs() {
-  $("o-slowmo").textContent = $("slowmo").value + "×";
-  $("o-motionx").textContent = "×" + $("motionx").value;
-  $("o-mass").textContent = $("mass").value + " mg";
-  $("o-freq").textContent = $("freq").value + " Hz";
-  $("o-force").textContent = (+$("force").value).toFixed(2) + " mN";
-  $("o-tension").textContent = $("tension").value + " µN";
-  $("o-emod").textContent = (+$("emod").value).toFixed(1) + " GPa";
-  $("o-hum").textContent = $("hum").value + " %";
-  $("o-zeta").textContent = (+$("zeta").value).toFixed(2);
-  $("o-radials").textContent = $("radials").value;
-  $("o-radius").textContent = $("radius").value + " mm";
+  for (const id of Object.keys(SLIDERS)) $("o-" + id).textContent = SLIDERS[id][5]($(id).value);
 }
-const legEls = [];
-for (let i = 0; i < 8; i++) {
-  const d = document.createElement("div"); d.className = "leg";
-  d.innerHTML = `<div class="col"></div><span>L${i + 1}</span>`;
-  $("legs").appendChild(d); legEls.push(d.querySelector(".col"));
+let statusTimer = 0;
+function say(text, ms = 7000) {
+  $("status").textContent = text;
+  clearTimeout(statusTimer);
+  if (ms) statusTimer = setTimeout(() => { $("status").textContent = ""; }, ms);
 }
-function tensionColor(ratio, kind) {
-  const d = Math.max(-1, Math.min(2.2, (ratio - 1) * 0.9)); // gravity sag alone must not saturate
-  if (kind === 1) {
-    const a = 0.16 + Math.min(0.5, Math.abs(d) * 0.35);
-    return `rgba(150,180,210,${a})`;
-  }
-  if (d >= 0) {
-    const t = Math.min(1, d);
-    return `rgba(${Math.round(120 + 135 * t)},${Math.round(190 - 60 * t)},${Math.round(230 - 190 * t)},${0.45 + 0.55 * t})`;
-  }
-  const t = Math.min(1, -d);
-  return `rgba(90,110,160,${0.45 - 0.25 * t})`;
+
+// ---------------------------------------------------------------- core
+let W = null, wasmModule = null, topo = null, F = null;
+const scratch = n => new Float64Array(W.memory.buffer, W.web_scratch(), n);
+const initArgs = () => [+$("radials").value, +$("rings").value, +$("radius").value, +$("tension").value,
+  +$("emod").value, +$("zeta").value, +$("hum").value / 100, +$("spider").value,
+  ...["sector", "gravity", "signal", "failure", "glue"].map(id => $(id).checked ? 1 : 0)];
+const webKey = () => initArgs().filter((_, i) => i !== 11).join(); // failure does not change the pattern
+let libraryKey = "";
+async function loadWasm() {
+  const bytes = Uint8Array.from(atob(WASM_B64), c => c.charCodeAt(0));
+  wasmModule = await WebAssembly.compile(bytes);
+  W = (await WebAssembly.instantiate(wasmModule, {})).exports;
 }
-function draw(b) {
-  const cv = $("web"), ctx = cv.getContext("2d");
-  const S = cv.width, cx = S / 2, cy = S / 2;
-  const R = b[11] * 1.22, scale = (S / 2 - 26) / R;
-  const X = x => cx + x * scale, Y = y => cy - y * scale;
-  // motion trails: fade instead of clear, so oscillation leaves an envelope
-  ctx.fillStyle = "rgba(10,15,22,0.68)";
-  ctx.fillRect(0, 0, S, S);
-  const zEx = 0.55 * (+$("motionx").value); // transverse displacement exaggeration
-  const n = b[1], ns = b[2], node0 = 72, spr0 = node0 + n * 3;
-  for (let pass = 0; pass < 2; pass++) {
-    for (let s = 0; s < ns; s++) {
-      const o = spr0 + s * 5;
-      if (b[o + 4] < 0.5) continue;
-      const a = b[o], bb = b[o + 1], kind = b[o + 2], ratio = b[o + 3];
-      const ax = b[node0 + a * 3], ay = b[node0 + a * 3 + 1], az = b[node0 + a * 3 + 2];
-      const bx = b[node0 + bb * 3], by = b[node0 + bb * 3 + 1], bz = b[node0 + bb * 3 + 2];
-      const z = Math.max(Math.abs(az), Math.abs(bz));
-      if (pass === 0 && z < 0.00015) continue;
-      ctx.beginPath();
-      ctx.moveTo(X(ax), Y(ay) - az * scale * zEx);
-      ctx.lineTo(X(bx), Y(by) - bz * scale * zEx);
-      if (pass === 0) {
-        const segPx = Math.hypot(X(bx) - X(ax), Y(by) - Y(ay));
-        const lenF = Math.min(1, segPx / 46); // short inner segments glow less
-        ctx.strokeStyle = `rgba(255,180,84,${Math.min(0.42, z * 240) * lenF})`;
-        ctx.lineWidth = 1 + Math.min(5, z * 3200) * lenF;
-      } else {
-        ctx.strokeStyle = tensionColor(ratio, kind);
-        ctx.lineWidth = kind === 0 ? 1.6 : 1.0;
-      }
-      ctx.stroke();
-    }
+function readFrame() {
+  const ptr = W.web_frame();
+  F = new Float64Array(W.memory.buffer, ptr, W.web_frame_len());
+}
+function rebuild() {
+  W.web_init(...initArgs());
+  W.web_set_estimator(+$("estmode").value);
+  const ns = W.web_topology(), t = scratch(ns * 4);
+  topo = { n: ns, a: new Uint16Array(ns), b: new Uint16Array(ns), kind: new Uint8Array(ns), rest: new Float64Array(ns) };
+  for (let i = 0; i < ns; i++) {
+    topo.a[i] = t[i * 4]; topo.b[i] = t[i * 4 + 1]; topo.kind[i] = t[i * 4 + 2]; topo.rest[i] = t[i * 4 + 3];
   }
-  for (const d of state.sweep) {
-    ctx.fillStyle = d.dirErr < 10 ? "rgba(111,227,165,.9)" : d.dirErr < 25 ? "rgba(255,212,84,.9)"
-      : d.dirErr < 45 ? "rgba(255,150,84,.9)" : "rgba(255,90,90,.95)";
-    ctx.beginPath(); ctx.arc(X(d.x), Y(d.y), 7, 0, 7); ctx.fill();
-    ctx.strokeStyle = "rgba(0,0,0,.5)"; ctx.stroke();
-  }
-  const captured = b[56] === 4 && b[62] === 1;
-  const pointSrc = [1, 2, 3, 6].includes(state.kind) && !captured;
-  if ($("showest").checked && pointSrc) {
-    const ex = state.estR * Math.cos(state.estTheta), ey = state.estR * Math.sin(state.estTheta);
-    ctx.strokeStyle = "rgba(87,199,255,.55)"; ctx.setLineDash([6, 6]); ctx.lineWidth = 1.6;
-    const sx0 = b[56] > 0 ? b[57] : b[50], sy0 = b[56] > 0 ? b[58] : b[51];
-    ctx.beginPath(); ctx.moveTo(X(sx0), Y(sy0)); ctx.lineTo(X(ex), Y(ey)); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.strokeStyle = "#57c7ff"; ctx.lineWidth = 2.4;
-    ctx.beginPath(); ctx.arc(X(ex), Y(ey), 13, 0, 7); ctx.stroke();
-    ctx.beginPath(); ctx.arc(X(ex), Y(ey), 3, 0, 7); ctx.fillStyle = "#57c7ff"; ctx.fill();
-  }
-  if (pointSrc) {
-    let x = state.x, y = state.y;
-    if (state.kind === 3) {
-      const r = Math.hypot(x, y) || 1, Rm = b[11] * 0.97;
-      x = x / r * Rm; y = y / r * Rm;
-    }
-    const pulse = 10 + 4 * Math.sin(performance.now() / 160);
-    ctx.fillStyle = "rgba(255,180,84,.25)";
-    ctx.beginPath(); ctx.arc(X(x), Y(y), pulse + 8, 0, 7); ctx.fill();
-    ctx.fillStyle = "#ffb454";
-    ctx.beginPath(); ctx.arc(X(x), Y(y), 7, 0, 7); ctx.fill();
-    ctx.strokeStyle = "#1a1206"; ctx.lineWidth = 1.6; ctx.stroke();
-  }
-  const hunting = b[56] > 0;
-  const hubX = X(hunting ? b[57] : b[50]);
-  const hubY = Y(hunting ? b[58] : b[51]) - (!hunting && b[55] < 0.5 ? b[12] * scale * zEx : 0); // spider rides hub z
-  const heading = hunting ? b[59] : -Math.PI / 2;
-  const envMax = Math.max(...Array.from(b.slice(14, 22)), 1e-12);
+  topo.swing = null;
+  topo.maxT = Math.max(...topo.rest);
+  state.sweep = [];
+  placeSource(false);
+  readFrame();
+  topo.feet = [];
   for (let leg = 0; leg < 8; leg++) {
-    const ang = b[30 + leg] + (heading + Math.PI / 2); // legs rotate with the spider
-    const legLen = b[55] > 0.5 ? 0.016 : 0.034;
-    const lx = hubX + Math.cos(ang) * scale * legLen, ly = hubY - Math.sin(ang) * scale * legLen;
-    const f = Math.sqrt(b[14 + leg] / envMax);
-    ctx.strokeStyle = `rgba(232,238,244,${0.35 + 0.65 * f})`;
-    ctx.lineWidth = 1.6 + 2.6 * f;
-    ctx.beginPath(); ctx.moveTo(hubX, hubY);
-    ctx.quadraticCurveTo(hubX + Math.cos(ang) * scale * 0.02,
-      hubY - Math.sin(ang) * scale * 0.02 - 7, lx, ly);
-    ctx.stroke();
+    const x = F[38] * Math.cos(F[30 + leg]), y = F[38] * Math.sin(F[30 + leg]);
+    let best = 0, bd = 1e9;
+    for (let i = 1; i < F[1]; i++) {
+      const d = Math.hypot(F[HEADER + 3 * i] - x, F[HEADER + 3 * i + 1] - y);
+      if (d < bd) { bd = d; best = i; }
+    }
+    topo.feet.push(best);
   }
-  ctx.save();
-  ctx.translate(hubX, hubY);
-  ctx.rotate(-(heading + Math.PI / 2));
-  ctx.fillStyle = "#e8eef4";
-  ctx.beginPath(); ctx.ellipse(0, 6, 8.5, 12, 0, 0, 7); ctx.fill();
-  ctx.fillStyle = "#c8d4e2";
-  ctx.beginPath(); ctx.arc(0, -6, 6, 0, 7); ctx.fill();
-  ctx.fillStyle = "rgba(20,26,36,.85)";
-  ctx.beginPath(); ctx.ellipse(0, 9, 4.5, 7, 0, 0, 7); ctx.fill();
+  updateStale();
+}
+function updateStale() {
+  state.stale = !$("signal").checked && webKey() !== libraryKey;
+  $("stale").classList.toggle("on", state.stale || $("signal").checked);
+  $("stale-text").textContent = $("signal").checked
+    ? "One thread feels the same to every leg, so there is no direction to read. The mark on the web is only a default."
+    : "The spider's library was measured on a different web, so expect larger errors.";
+  $("stale-btn").hidden = $("signal").checked;
+}
+let lastPluck = 0;
+// impact: the source arrives now (landing speed applies) instead of being
+// changed in place. live: a slider is moving, so let the web respond.
+function placeSource(impact, live) {
+  const R = +$("radius").value / 1000;
+  if (state.kind === 3) { // the male sits at the edge
+    const r = Math.hypot(state.x, state.y) || 1;
+    state.x *= 0.97 * R / r; state.y *= 0.97 * R / r;
+  }
+  const speed = impact && state.kind === 1 ? +$("impact").value : 0;
+  W.web_set_source(state.kind, state.x * 1000, state.y * 1000, +$("mass").value, +$("freq").value,
+    +$("force").value, speed, live || speed > 0 ? 0 : 1);
+  readFrame();
+  state.x = F[72]; state.y = F[73]; // clamped by the core
+  lastPluck = F[0];
+}
+function setKind(k) {
+  const old = state.presets[state.kind];
+  if (state.ready) {
+    for (const id of SOURCE_IDS) old[id] = +$(id).value;
+    old.slowmo = slowFactor();
+  }
+  // the male sits at the edge; put prey back where it was afterwards
+  if (k === 3 && state.kind !== 3) state.home = [state.x, state.y];
+  else if (k !== 3 && state.kind === 3 && state.home) [state.x, state.y] = state.home;
+  state.kind = k;
+  const p = state.presets[k];
+  for (const id of SOURCE_IDS) $(id).value = p[id];
+  $("slowmo").value = slowToSlider(p.slowmo);
+  showKind();
+  W.web_reset();       // start each source from a still web
+  state.est = null;
+  placeSource(true);
+}
+function showKind() {
+  const k = state.kind;
+  document.querySelectorAll("#scenarios button").forEach(b =>
+    b.setAttribute("aria-checked", +b.dataset.k === k));
+  $("hint").textContent = KINDS[k].hint;
+  $("source-title").textContent = KINDS[k].name;
+  $("row-mass").hidden = $("row-freq").hidden = !isBody(k);
+  $("row-impact").hidden = k !== 1;
+  $("row-force").hidden = k === 0 || k === 5;
+  $("row-force").querySelector("label").textContent = k === 4 ? "Gust speed" : "Force";
+  $("hunt").disabled = !isBody(k);
+  $("cut").disabled = !isPoint(k);
+  outputs();
+}
+
+// ---------------------------------------------------------------- the web
+// Colour ramps, quantised so segments can be batched per colour.
+const BUCKETS = 28;
+const mix = (stops, t) => {
+  const x = clamp(t, 0, 1) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  return stops[i].map((c, j) => c + (stops[i + 1][j] - c) * f);
+};
+const rgb = c => `rgb(${c.map(Math.round).join()})`;
+const SEQ = [[38, 48, 60], [23, 87, 172], [51, 140, 237], [157, 200, 247], [240, 247, 255]];
+const DIV = [[51, 140, 237], [44, 84, 130], [62, 68, 76], [140, 62, 64], [235, 98, 99]];
+const ramp = stops => Array.from({ length: BUCKETS }, (_, i) => rgb(mix(stops, i / (BUCKETS - 1))));
+const RAMPS = { motion: ramp(SEQ), tension: ramp(SEQ), change: ramp(DIV) };
+const nice = v => { const e = 10 ** Math.floor(Math.log10(v)); return [1, 2, 5, 10].find(m => m * e >= v) * e; };
+
+function fitCanvas(cv) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [ctx, cv.clientWidth, cv.clientHeight];
+}
+let cam = null;
+function camera(w, h) {
+  const reach = (F[55] > 0.5 ? 1.62 : FRAME_RATIO * 1.06) * F[11];
+  const s = (Math.min(w, h) / 2 - 8) / reach;
+  const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw), cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+  // front view keeps a slight oblique lift so swings stay visible head-on
+  const lift = state.yaw === 0 && state.pitch === 0 ? 0.55 : 0;
+  const zx = sy * state.gain, zy = (cy * sp + lift) * state.gain;
+  cam = {
+    s, X: (x, y, z) => w / 2 + s * (x * cy + z * zx),
+    Y: (x, y, z) => h / 2 - s * (y * cp + x * sy * sp * -1 + z * zy),
+    inverse: (px, py) => {
+      const x = (px - w / 2) / s / cy;
+      return [x, ((h / 2 - py) / s + x * sy * sp) / cp];
+    },
+  };
+}
+function drawWeb(dtSim) {
+  const [ctx, w, h] = fitCanvas($("web"));
+  // auto gain: largest recent swing drawn at 7% of the web radius
+  const manual = +$("motionx").value;
+  state.peakZ = Math.max(F[7], (state.peakZ || 0) * Math.exp(-dtSim / 0.06), 2e-5);
+  const target = manual || clamp(0.07 * F[11] / state.peakZ, 1, 150);
+  state.gain += (target - state.gain) * (manual ? 1 : 0.06);
+  camera(w, h);
+  const { X, Y } = cam, n = F[1], ns = F[2], P = HEADER, T = P + 3 * n;
+  ctx.clearRect(0, 0, w, h);
+  const px = new Float32Array(n), py = new Float32Array(n);
+  if (!topo.swing) topo.swing = new Float64Array(n);
+  const fade = Math.exp(-dtSim / 0.02);
+  for (let i = 0; i < n; i++) {
+    const x = F[P + 3 * i], y = F[P + 3 * i + 1], z = F[P + 3 * i + 2];
+    px[i] = X(x, y, z); py[i] = Y(x, y, z);
+    topo.swing[i] = Math.max(Math.abs(z), topo.swing[i] * fade);
+  }
+  drawFrameThreads(ctx, px, py);
+
+  const mode = $("colour").value, colours = RAMPS[mode];
+  let bucketOf, scale;
+  if (mode === "motion") { // 1 um .. 10 mm, logarithmic
+    bucketOf = i => (Math.log10(Math.max(topo.swing[topo.a[i]], topo.swing[topo.b[i]]) + 1e-9) + 6) / 4;
+    scale = ["Swing", ["1 µm", "100 µm", "10 mm"]];
+  } else if (mode === "tension") {
+    const top = nice(topo.maxT * 1e6) * 1e-6;
+    bucketOf = i => Math.sqrt(F[T + i] / top);
+    scale = ["Thread tension", ["0", fmt(top * 0.25e6), fmt(top * 1e6) + " µN"]];
+  } else {
+    let m = 0;
+    for (let i = 0; i < ns; i++) if (F[T + i] >= 0) m = Math.max(m, Math.abs(F[T + i] - topo.rest[i]));
+    state.maxDT = Math.max(m, (state.maxDT || 0) * Math.exp(-dtSim / 0.1), 1e-8);
+    const top = nice(state.maxDT * 1e6) * 1e-6;
+    // square-root scale, so weak changes show next to strong ones
+    bucketOf = i => { const d = (F[T + i] - topo.rest[i]) / top; return 0.5 + 0.5 * Math.sign(d) * Math.sqrt(Math.abs(d)); };
+    scale = ["Tension change from rest", ["−" + fmt(top * 1e6), "0", "+" + fmt(top * 1e6) + " µN"]];
+  }
+  const paths = [[], []];
+  for (let i = 0; i < ns; i++) {
+    if (F[T + i] < 0) continue;
+    const k = topo.kind[i], q = Math.round(clamp(bucketOf(i), 0, 1) * (BUCKETS - 1));
+    const path = paths[k][q] || (paths[k][q] = new Path2D());
+    path.moveTo(px[topo.a[i]], py[topo.a[i]]); path.lineTo(px[topo.b[i]], py[topo.b[i]]);
+  }
+  for (const k of [1, 0]) {
+    ctx.lineWidth = k ? 0.9 : 1.6;
+    ctx.globalAlpha = k ? 0.75 : 1;
+    paths[k].forEach((path, q) => { ctx.strokeStyle = colours[q]; ctx.stroke(path); });
+  }
+  ctx.globalAlpha = 1;
+  drawScale(scale, mode);
+  drawSweep(ctx);
+  drawMarks(ctx, px, py);
+}
+function drawFrameThreads(ctx, px, py) {
+  const nr = +$("radials").value, first = 1 + (+$("rings").value - 1) * nr;
+  ctx.strokeStyle = "#3d4a58"; ctx.lineWidth = 1.6; ctx.beginPath();
+  for (let k = 0; k <= nr; k++) ctx[k ? "lineTo" : "moveTo"](px[first + k % nr], py[first + k % nr]);
+  ctx.stroke();
+}
+let scaleKey = "";
+function drawScale([title, ticks], mode) {
+  const key = mode + ticks.join();
+  if (key === scaleKey) return;
+  scaleKey = key;
+  $("scale-title").textContent = title;
+  $("scale-bar").style.background = `linear-gradient(90deg,${RAMPS[mode].join()})`;
+  $("scale-ticks").innerHTML = ticks.map(t => `<span>${t}</span>`).join("");
+}
+const flat = (x, y) => [cam.X(x, y, 0), cam.Y(x, y, 0)];
+function drawSweep(ctx) {
+  for (const d of state.sweep) {
+    const [x, y] = flat(d.x, d.y), [ex, ey] = flat(d.ex, d.ey);
+    ctx.strokeStyle = COL.est; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.fillStyle = COL.est; ctx.beginPath(); ctx.arc(ex, ey, 2.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = COL.source; ctx.strokeStyle = "#0b0f15"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 4.5, 0, TAU); ctx.fill(); ctx.stroke();
+  }
+}
+function drawMarks(ctx, px, py) {
+  const hunting = F[56] > 0, active = F[74] > 0;
+  if (isPoint(state.kind) && (active || F[54] > 0.5)) {
+    const [x, y] = flat(state.x, state.y), gone = F[54] > 0.5;
+    const pulse = state.paused || gone ? 0 : 3 * Math.sin(performance.now() / 170);
+    ctx.globalAlpha = gone ? 0.35 : 1;
+    ctx.strokeStyle = COL.source; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 13 + pulse, 0, TAU); ctx.stroke();
+    ctx.fillStyle = COL.source; ctx.strokeStyle = "#0b0f15"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 7, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  drawSpider(ctx, px, py, hunting);
+  if ($("showest").checked && state.est && isPoint(state.kind) && (active || (hunting && F[56] < 5))) {
+    // while hunting, show the point it committed to
+    const committed = F[56] >= 2;
+    const th = committed ? F[60] : state.est.th, r = committed ? F[61] : state.est.r;
+    const [ex, ey] = flat(r * Math.cos(th), r * Math.sin(th));
+    const [sx, sy] = hunting ? flat(F[57], F[58]) : flat(F[50], F[51]);
+    ctx.globalAlpha = 0.35 + 0.65 * clamp(state.conf, 0, 1);
+    ctx.strokeStyle = COL.est; ctx.lineWidth = 1.5; ctx.setLineDash([5, 5]);
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.setLineDash([]); ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(ex, ey, 11, 0, TAU); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+}
+function drawSpider(ctx, px, py, hunting) {
+  const heading = hunting ? F[59] : F[55] > 0.5 ? Math.PI : -Math.PI / 2;
+  const [hx, hy] = hunting ? flat(F[57], F[58])
+    : F[55] > 0.5 ? [px[F[1] - 1], py[F[1] - 1]] : [px[0], py[0]];
+  const s = cam.s, onHub = !hunting && F[55] < 0.5;
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (let leg = 0; leg < 8; leg++) {
+    const turn = F[30 + leg] + heading + Math.PI / 2, len = onHub ? 0.030 : 0.022;
+    const fx = onHub ? px[topo.feet[leg]] : hx + s * len * Math.cos(turn);
+    const fy = onHub ? py[topo.feet[leg]] : hy - s * len * Math.sin(turn);
+    // knee: bowed forward for front legs, backward for hind legs
+    const fwd = Math.cos(F[30 + leg] + Math.PI / 2), bow = 0.007 * s * (fwd > -0.2 ? 1 : -1);
+    const kx = hx + (fx - hx) * 0.52 + Math.cos(heading) * bow;
+    const ky = hy + (fy - hy) * 0.52 - Math.sin(heading) * bow;
+    ctx.strokeStyle = "#0b0f15"; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
+    ctx.strokeStyle = "#d9c8ae"; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.fillStyle = "#d9c8ae"; ctx.beginPath(); ctx.arc(fx, fy, 2.4, 0, TAU); ctx.fill();
+  }
+  const u = clamp(s * 0.0042, 3, 9);
+  ctx.save(); ctx.translate(hx, hy); ctx.rotate(-(heading + Math.PI / 2));
+  ctx.strokeStyle = "#0b0f15"; ctx.lineWidth = 1.5;
+  ctx.fillStyle = "#b08a5b"; ctx.beginPath(); ctx.ellipse(0, -1.5 * u, 1.45 * u, 1.9 * u, 0, 0, TAU); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#e6d8c2"; // the garden spider's cross
+  for (const [dx, dy] of [[0, -2.5], [0, -1.7], [0, -0.9], [-0.6, -1.9], [0.6, -1.9]]) {
+    ctx.beginPath(); ctx.arc(dx * u, dy * u, 0.24 * u, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = "#d9c8ae"; ctx.beginPath(); ctx.ellipse(0, 0.8 * u, 0.95 * u, 1.05 * u, 0, 0, TAU); ctx.fill(); ctx.stroke();
   ctx.restore();
 }
-function drawSpectrum() {
-  const bins = W.web_spectrum();
-  const b = new Float64Array(W.memory.buffer, W.web_spectrum_ptr(), W.web_len());
-  const cv = $("spec"), ctx = cv.getContext("2d");
-  const S = cv.width, H = cv.height;
-  ctx.clearRect(0, 0, S, H);
-  let mx = 1e-12, pk = 0;
-  for (let i = 0; i < bins; i++) if (b[i] > mx) { mx = b[i]; pk = i; }
-  if (mx > 1e-9) specPeakHz = b[bins + pk];
-  ctx.fillStyle = "#57c7ff";
-  const bw = S / bins;
-  for (let i = 0; i < bins; i++) {
-    const h = Math.max(1, (b[i] / mx) * (H - 26));
-    ctx.fillRect(i * bw + 1, H - 18 - h, bw - 2, h);
+
+// ---------------------------------------------------------------- sensor plots
+function drawPolar(id, capId, offset, colour, unit, name, theta, conf) {
+  const [ctx, w, h] = fitCanvas($(id));
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 27, r0 = 10;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = COL.line; ctx.lineWidth = 1;
+  for (const f of [0.5, 1]) { ctx.beginPath(); ctx.arc(cx, cy, r0 + f * (R - r0), 0, TAU); ctx.stroke(); }
+  const v = Array.from(F.subarray(offset, offset + 8), q => q * 1e6), max = Math.max(...v);
+  ctx.font = "11px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let leg = 0; leg < 8; leg++) {
+    const a = F[30 + leg], c = Math.cos(a), s = -Math.sin(a);
+    ctx.lineCap = "butt"; ctx.strokeStyle = COL.line; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx + c * r0, cy + s * r0); ctx.lineTo(cx + c * R, cy + s * R); ctx.stroke();
+    if (max > 1e-4) {
+      ctx.lineCap = "round"; ctx.strokeStyle = colour; ctx.lineWidth = 6;
+      const len = r0 + v[leg] / max * (R - r0);
+      ctx.beginPath(); ctx.moveTo(cx + c * r0, cy + s * r0); ctx.lineTo(cx + c * len, cy + s * len); ctx.stroke();
+    }
+    ctx.fillStyle = COL.mut; ctx.fillText(leg + 1, cx + c * (R + 21), cy + s * (R + 21));
   }
-  ctx.fillStyle = "#93a3b5"; ctx.font = "17px system-ui";
-  for (const f of [5, 20, 50, 100, 200]) {
-    const i = Math.log(f / 2) / Math.log(120) * (bins - 1);
-    ctx.fillText(f + " Hz", i * bw - 14, H - 2);
-  }
+  const tick = (a, colour, hollow) => {
+    const x = cx + Math.cos(a) * (R + 8), y = cy - Math.sin(a) * (R + 8);
+    ctx.beginPath(); ctx.arc(x, y, hollow ? 6.5 : 4.5, 0, TAU);
+    if (hollow) { ctx.strokeStyle = colour; ctx.lineWidth = 2.5; ctx.stroke(); }
+    else { ctx.fillStyle = colour; ctx.fill(); }
+  };
+  if (isPoint(state.kind) && F[74] > 0) tick(Math.atan2(state.y, state.x), COL.source, false);
+  if (max > 1e-4 && conf > 0.05) tick(theta, COL.est, true);
+  $(capId).textContent = max > 1e-4 ? `${name}, up to ${fmt(max)} ${unit}` : `${name}, none`;
 }
-let lastT = performance.now(), specTick = 0, specPeakHz = 35;
-// --- sonification: leg tension envelope -> audible tone, pan = direction
-let AC = null, osc = null, oscGain = null, panner = null, noiseGain = null;
+let traceData = null, specData = null;
+const TRACE = 512;
+let SHOW = 256;
+function drawTraces() {
+  const [ctx, w, h] = fitCanvas($("traces")), t = state.channel === "t";
+  SHOW = W.web_traces() < 32 ? 32 : 256; // a pluck is over in milliseconds
+  $("trace-title").textContent = `Leg signals, last ${SHOW} ms`;
+  const all = scratch(16 * TRACE).slice(t ? 0 : 8 * TRACE, t ? 8 * TRACE : 16 * TRACE);
+  let max = 1e-4;
+  for (let leg = 0; leg < 8; leg++) for (let i = TRACE - SHOW; i < TRACE; i++) max = Math.max(max, Math.abs(all[leg * TRACE + i]));
+  const unit = t ? "µm" : "µN", rowH = (h - 16) / 8, x0 = 16, sx = (w - x0) / (SHOW - 1);
+  traceData = { all, unit, rowH, x0, sx };
+  ctx.clearRect(0, 0, w, h);
+  ctx.font = "11px system-ui"; ctx.textBaseline = "middle";
+  for (let leg = 0; leg < 8; leg++) {
+    const y0 = rowH * (leg + 0.5);
+    ctx.strokeStyle = COL.line; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(w, y0); ctx.stroke();
+    ctx.fillStyle = COL.mut; ctx.textAlign = "left"; ctx.fillText(leg + 1, 0, y0);
+    ctx.strokeStyle = t ? COL.trans : COL.long; ctx.lineWidth = 1.5; ctx.lineJoin = "round";
+    ctx.beginPath();
+    for (let i = 0; i < SHOW; i++) // rows may overlap a little: strong legs need the room
+      ctx.lineTo(x0 + i * sx, y0 - all[leg * TRACE + TRACE - SHOW + i] / max * rowH * 0.95);
+    ctx.stroke();
+  }
+  ctx.fillStyle = COL.mut;
+  ctx.textAlign = "left"; ctx.fillText(SHOW + " ms ago", x0, h - 6);
+  ctx.textAlign = "right"; ctx.fillText("now", w, h - 6);
+  $("trace-scale").textContent = max > 1e-4 ? `peak ${fmt(max)} ${unit}` : "";
+}
+function drawSpectrum() {
+  const [ctx, w, h] = fitCanvas($("spec")), t = state.channel === "t";
+  const nb = W.web_spectrum(), s = scratch(3 * nb).slice();
+  const f = s.subarray(0, nb), a = s.subarray(t ? nb : 2 * nb, t ? 2 * nb : 3 * nb), all = s.subarray(nb, 2 * nb);
+  let pk = 0, pt = 0;
+  for (let i = 0; i < nb; i++) { if (a[i] > a[pk]) pk = i; if (all[i] > all[pt]) pt = i; }
+  if (all[pt] > 1e-3) specPeakHz = f[pt];
+  const base = h - 16, X = q => Math.log(q / f[0]) / Math.log(f[nb - 1] / f[0]) * (w - 8) + 4, unit = t ? "µm" : "µN";
+  specData = { f, a, X, unit };
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = COL.line; ctx.lineWidth = 1; ctx.font = "11px system-ui"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
+  for (const q of [5, 10, 20, 50, 100, 200]) {
+    ctx.beginPath(); ctx.moveTo(X(q), 4); ctx.lineTo(X(q), base); ctx.stroke();
+    ctx.fillStyle = COL.mut; ctx.fillText(q === 200 ? "200 Hz" : q, X(q), h - 6);
+  }
+  const live = a[pk] > 1e-4 && F[0] > 0.1;
+  $("spec-peak").textContent = live ? `peak ${f[pk].toFixed(0)} Hz, ${fmt(a[pk])} ${unit}`
+    : F[0] <= 0.1 ? "needs 100 ms of signal" : "";
+  if (live) {
+    const colour = t ? COL.trans : COL.long;
+    ctx.beginPath();
+    for (let i = 0; i < nb; i++) ctx.lineTo(X(f[i]), base - a[i] / a[pk] * (base - 10));
+    ctx.strokeStyle = colour; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+    ctx.lineTo(X(f[nb - 1]), base); ctx.lineTo(X(f[0]), base); ctx.closePath();
+    ctx.globalAlpha = 0.15; ctx.fillStyle = colour; ctx.fill(); ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = "#474747"; ctx.beginPath(); ctx.moveTo(4, base); ctx.lineTo(w - 4, base); ctx.stroke();
+}
+const CLASS = [KINDS[0], KINDS[1], KINDS[2], KINDS[3], KINDS[4], KINDS[5]].map(k => k.cls);
+function drawClass() {
+  $("classify").innerHTML = F[0] < 0.13 ? `<span class="mut">Listening for the kind of source…</span>`
+    : `<span class="mut">Sounds like</span> <b>${CLASS[Math.round(F[65])]}</b> <span class="mut num">(rule score ${F[66].toFixed(2)})</span>`;
+}
+
+// ---------------------------------------------------------------- sound
+let AC = null, osc, oscGain, panner, noiseGain, specPeakHz = 35, lastBroken = 0;
 function setSound(on) {
   if (on && !AC) {
     AC = new (window.AudioContext || window.webkitAudioContext)();
     osc = AC.createOscillator(); osc.type = "sawtooth"; osc.frequency.value = 140;
-    const filt = AC.createBiquadFilter(); filt.type = "lowpass"; filt.frequency.value = 900;
+    const low = AC.createBiquadFilter(); low.type = "lowpass"; low.frequency.value = 900;
     oscGain = AC.createGain(); oscGain.gain.value = 0;
     panner = AC.createStereoPanner();
-    osc.connect(filt).connect(oscGain).connect(panner).connect(AC.destination);
-    osc.start();
-    const nb = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
-    const ch = nb.getChannelData(0);
+    osc.connect(low).connect(oscGain).connect(panner).connect(AC.destination); osc.start();
+    const nb = AC.createBuffer(1, AC.sampleRate, AC.sampleRate), ch = nb.getChannelData(0);
     for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
     const noise = AC.createBufferSource(); noise.buffer = nb; noise.loop = true;
-    const nf = AC.createBiquadFilter(); nf.type = "bandpass"; nf.frequency.value = 2400;
+    const band = AC.createBiquadFilter(); band.type = "bandpass"; band.frequency.value = 2400;
     noiseGain = AC.createGain(); noiseGain.gain.value = 0;
-    noise.connect(nf).connect(noiseGain).connect(panner);
-    noise.start();
+    noise.connect(band).connect(noiseGain).connect(AC.destination); noise.start();
   }
-  if (AC) { on ? AC.resume() : AC.suspend(); }
+  if (AC) on ? AC.resume() : AC.suspend();
 }
-function snapSound() {
-  if (!AC || !$("sound").checked) return;
-  const t = AC.currentTime;
-  noiseGain.gain.cancelScheduledValues(t);
-  noiseGain.gain.setValueAtTime(0.25, t);
-  noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+function updateSound() {
+  if (AC && $("sound").checked) {
+    const t = AC.currentTime, level = Math.max(...F.subarray(22, 30)) * 1e6; // um
+    const g = state.paused || level < 0.05 ? 0 : clamp(0.05 * Math.log10(1 + 4 * level), 0, 0.16);
+    oscGain.gain.setTargetAtTime(g, t, 0.05);
+    osc.frequency.setTargetAtTime(clamp(specPeakHz * 4, 55, 900), t, 0.08);
+    panner.pan.setTargetAtTime(state.est ? clamp(Math.cos(state.est.th), -0.9, 0.9) : 0, t, 0.1);
+    if (F[52] > lastBroken) {
+      noiseGain.gain.cancelScheduledValues(t);
+      noiseGain.gain.setValueAtTime(0.25, t);
+      noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+    }
+  }
+  lastBroken = F[52];
 }
-function updateAudio(b) {
-  if (!AC || !$("sound").checked) return;
-  const envMax = Math.max(...Array.from(b.slice(14, 22)));
-  const g = Math.min(0.22, envMax * 1e6 * 0.006);
-  const t = AC.currentTime;
-  oscGain.gain.setTargetAtTime(g, t, 0.05);
-  noiseGain.gain.setTargetAtTime(g * 0.35, t, 0.05);
-  osc.frequency.setTargetAtTime(Math.min(900, Math.max(55, specPeakHz * 4)), t, 0.08);
-  panner.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, Math.cos(state.estTheta))), t, 0.1);
-}
+
+// ---------------------------------------------------------------- main loop
+let lastT = performance.now(), tick = 0, budget = Infinity, lastHunt = 0, realFactor = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  if (!W) return;
+  if (!W || !topo) return;
   const dtMs = Math.min(50, now - lastT); lastT = now;
-  if (!state.busy) {
-    // adaptive budget: cap physics per frame so slower machines stay smooth
-    const want = Math.max(0.05, dtMs / (+$("slowmo").value));
-    const t0 = performance.now();
-    W.web_step(Math.min(want, state.physBudget || want));
-    const took = performance.now() - t0;
-    if (took > 26) state.physBudget = Math.max(0.12, (state.physBudget || want) * 0.6);
-    else if (took < 10 && state.physBudget) state.physBudget = Math.min(want, state.physBudget * 1.25);
+  const t0 = F[0];
+  if (!state.paused) {
+    // cap physics per frame so slow machines stay responsive
+    const want = dtMs / slowFactor(), step = Math.min(want, budget), start = performance.now();
+    W.web_step(step);
+    const took = performance.now() - start;
+    if (took > 24) budget = Math.max(0.05, step * 0.6);
+    else if (took < 12) budget = Math.max(step, budget) * 1.2;
+    if (step > 0 && dtMs > 1) realFactor += (dtMs / step - realFactor) * 0.05;
   }
-  const b = buf();
-  let dth = b[3] - state.estTheta;
-  while (dth > Math.PI) dth -= 2 * Math.PI;
-  while (dth < -Math.PI) dth += 2 * Math.PI;
-  state.estTheta += dth * 0.12;
-  state.estR += (b[4] - state.estR) * 0.12;
-  state.conf = b[5];
-  draw(b);
-  const trueTh = Math.atan2(state.y, state.x), trueR = Math.hypot(state.x, state.y);
-  let eTh = Math.abs(state.estTheta - trueTh) % (2 * Math.PI);
-  if (eTh > Math.PI) eTh = 2 * Math.PI - eTh;
-  const pointSrc = [1, 2, 3, 6].includes(state.kind);
-  $("st-dir").innerHTML = pointSrc ? (eTh * 180 / Math.PI).toFixed(0) + "°" : "–";
-  $("st-dist").innerHTML = pointSrc
-    ? (Math.abs(state.estR - trueR) * 1000).toFixed(0) + " <small>mm</small>" : "–";
-  $("st-est").innerHTML = deg360(state.estTheta).toFixed(0) + "° · " +
-    (state.estR * 1000).toFixed(0) + " <small>mm</small>";
-  $("st-conf").textContent = state.conf.toFixed(2);
-  $("cue-l").textContent = deg360(b[46]).toFixed(0) + "° (" + b[47].toFixed(2) + ")";
-  $("cue-t").textContent = deg360(b[48]).toFixed(0) + "° (" + b[49].toFixed(2) + ")";
-  $("c-t").textContent = b[8].toFixed(0) + " m/s";
-  $("c-l").textContent = b[9].toFixed(0) + " m/s";
-  $("st-time").textContent = b[0].toFixed(2) + " s";
-  const envMax = Math.max(...Array.from(b.slice(14, 22)), 1e-12);
-  for (let leg = 0; leg < 8; leg++)
-    legEls[leg].style.height = Math.max(3, Math.sqrt(b[14 + leg] / envMax) * 52) + "px";
-  $("broken").textContent = b[52].toFixed(0);
-  $("escapebar").style.width = Math.min(100, b[53] * 100) + "%";
-  $("escapestate").textContent = b[54] > 0.5 ? "— prey escaped!" : "";
-  if (b[52] > (state.lastBroken || 0)) snapSound();
-  state.lastBroken = b[52];
-  updateAudio(b);
-  updateHuntStatus(b);
-  if (++specTick % 12 === 0) { drawSpectrum(); updateClassifier(b); }
+  readFrame();
+  if (state.kind === 6 && F[0] - lastPluck > 0.012) { // show the pluck again
+    W.web_reset(); placeSource(false);
+  }
+  const dtSim = Math.max(0, F[0] - t0);
+  smoothEstimate(dtSim);
+  drawWeb(dtSim);
+  if (++tick % 4 === 0) {
+    drawPolar("polar-t", "cap-t", 22, COL.trans, "µm", "Swing", F[48], F[49]);
+    drawPolar("polar-l", "cap-l", 14, COL.long, "µN", "Tension", F[46], F[47]);
+    drawTraces();
+    drawSpectrum();
+    drawReadouts();
+  }
+  updateSound();
+  updateHunt();
 }
-$("web").addEventListener("pointerdown", ev => {
-  const rect = $("web").getBoundingClientRect();
-  const px = (ev.clientX - rect.left) / rect.width, py = (ev.clientY - rect.top) / rect.height;
-  const R = (+$("radius").value / 1000) * 1.22;
-  const scale = (0.5 - 26 / 900) / R;
-  state.x = (px - 0.5) / scale;
-  state.y = (0.5 - py) / scale;
-  if ([0, 4, 5].includes(state.kind)) setKind(1);
-  placeSource(true);
+// integrate over ~40 ms of simulated time, weighted by confidence
+function smoothEstimate(dt) {
+  state.conf += (F[5] - state.conf) * (1 - Math.exp(-dt / 0.04));
+  if (F[74] === 0 || F[5] < 1e-3 && F[55] < 0.5) { if (F[74] === 0 && F[56] === 0) state.est = null; return; }
+  const c = Math.cos(F[3]), s = Math.sin(F[3]);
+  if (!state.est) { state.est = { c, s, th: F[3], r: F[4] }; return; }
+  const e = state.est, k = clamp((1 - Math.exp(-dt / 0.04)) * Math.max(F[5], 0.05) * 1.3, 0, 1);
+  e.c += (c - e.c) * k; e.s += (s - e.s) * k; e.r += (F[4] - e.r) * k;
+  e.th = Math.atan2(e.s, e.c);
+}
+function drawReadouts() {
+  const e = state.est, show = e && isPoint(state.kind) && F[74] > 0 && F[55] < 0.5;
+  if (show) {
+    let d = Math.abs(e.th - Math.atan2(state.y, state.x)) % TAU;
+    if (d > Math.PI) d = TAU - d;
+    $("st-dir").innerHTML = (d * DEG).toFixed(0) + "°";
+    $("st-dist").innerHTML = Math.abs((e.r - Math.hypot(state.x, state.y)) * 1000).toFixed(0) + " <small>mm</small>";
+  } else $("st-dir").textContent = $("st-dist").textContent = "–";
+  $("st-conf").textContent = F[74] > 0 ? state.conf.toFixed(2) : "–";
+  const behind = realFactor > 1.3 * slowFactor() && !state.paused;
+  $("hud-tl").innerHTML = `${F[0] < 1 ? (F[0] * 1000).toFixed(F[0] < 0.1 ? 1 : 0) + " ms" : F[0].toFixed(2) + " s"} simulated`
+    + (behind ? `<br>running ${realFactor.toFixed(0)}× slower than real time` : "");
+  const slack = F[12];
+  $("hud-tr").innerHTML = [F[52] ? `${F[52]} broken thread${F[52] > 1 ? "s" : ""}` : "",
+    slack ? `${slack} slack radial segment${slack > 1 ? "s" : ""}` : ""].filter(Boolean).join("<br>");
+  $("escapebar").style.width = Math.min(100, F[53] * 100) + "%";
+  $("o-escape").textContent = F[54] > 0.5 ? "escaped" : (F[53] * 100).toFixed(0) + "%";
+  $("speeds").textContent = `Swings travel at ${F[8].toFixed(0)} m/s, tension pulses at ${F[9].toFixed(0)} m/s.`;
+  if (+$("motionx").value === 0) $("o-motionx").textContent = SLIDERS.motionx[5](0);
+  drawClass();
+}
+function updateHunt() {
+  const st = F[56];
+  if (st === lastHunt) return;
+  lastHunt = st;
+  const score = `Score ${F[64]} of ${F[63]}.`;
+  $("hunt").disabled = !isBody(state.kind) || (st > 0 && st < 4);
+  if (st === 1) say("Listening…", 0);
+  else if (st === 2) say(`Turning to ${((F[60] * DEG + 360) % 360).toFixed(0)}°, aiming ${(F[61] * 1000).toFixed(0)} mm out. Confidence ${F[71].toFixed(2)}.`, 0);
+  else if (st === 3) say("Running…", 0);
+  else if (st === 4) say(`Caught it. ${score} Click the web for new prey.`, 0);
+  else if (st === 5) say(F[62] === 3 ? `The prey tore free first. ${score}` : `Missed: the spider reached its target and found nothing within 30 mm. ${score}`, 0);
+}
+
+// ---------------------------------------------------------------- interaction
+{
+  const cv = $("web"); let drag = null;
+  cv.addEventListener("pointerdown", ev => {
+    drag = { x: ev.clientX, y: ev.clientY, yaw: state.yaw, pitch: state.pitch, moved: false };
+    cv.setPointerCapture(ev.pointerId);
+  });
+  cv.addEventListener("pointermove", ev => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 7) return;
+    drag.moved = true;
+    state.yaw = clamp(drag.yaw + dx * 0.006, -1.25, 1.25);
+    state.pitch = clamp(drag.pitch + dy * 0.006, -1.1, 1.1);
+    $("view").setAttribute("aria-pressed", "true");
+  });
+  cv.addEventListener("pointercancel", () => { drag = null; });
+  cv.addEventListener("pointerup", ev => {
+    const d = drag; drag = null;
+    if (!d || d.moved || !cam) return;
+    const r = cv.getBoundingClientRect();
+    [state.x, state.y] = cam.inverse(ev.clientX - r.left, ev.clientY - r.top);
+    state.sweep = []; state.est = null;
+    if (!isPoint(state.kind)) setKind(1);
+    else { if (state.kind === 6) W.web_reset(); placeSource(true); }
+    if (F[56] >= 4) say("");
+  });
+}
+$("view").addEventListener("click", () => {
+  const tilt = $("view").getAttribute("aria-pressed") !== "true";
+  $("view").setAttribute("aria-pressed", tilt);
+  [state.yaw, state.pitch] = tilt ? [0.75, -0.35] : [0, 0];
 });
-function setKind(k) {
-  state.kind = k;
-  document.querySelectorAll("#scenarios button").forEach(btn =>
-    btn.classList.toggle("on", +btn.dataset.k === k));
-  $("hint").textContent = HINTS[k];
-  if (k === 2 && +$("freq").value < 60) { $("freq").value = 140; outputs(); }
-  if (k === 1 && +$("freq").value > 80) { $("freq").value = 35; outputs(); }
-  placeSource(true);
-}
-document.querySelectorAll("#scenarios button").forEach(btn =>
-  btn.addEventListener("click", () => setKind(+btn.dataset.k)));
-for (const id of ["slowmo", "motionx", "mass", "freq", "force"])
-  $(id).addEventListener("input", () => { outputs(); if (id !== "slowmo" && id !== "motionx") placeSource(false); });
-for (const id of ["tension", "emod", "hum", "zeta", "radials", "radius"]) {
+function setPaused(p) { state.paused = p; $("play").textContent = p ? "Resume" : "Pause"; }
+$("play").addEventListener("click", () => setPaused(!state.paused));
+$("hunt").addEventListener("click", () => {
+  if (F[74] === 0) placeSource(false);         // last prey was caught or escaped
+  if (slowFactor() > 6) { $("slowmo").value = slowToSlider(5); outputs(); }
+  setPaused(false);
+  if (W.web_hunt_start() < 0.5) say("There is nothing to hunt. Pick prey, wing buzz or the male.");
+});
+$("cut").addEventListener("click", () => {
+  W.web_cut(Math.atan2(state.y, state.x) * DEG);
+  say("Cut the radial leading to the source.");
+});
+$("heal").addEventListener("click", () => {
+  W.web_reset(); state.sweep = []; state.est = null; placeSource(false); say("Web mended.");
+});
+for (const id of SOURCE_IDS) $(id).addEventListener("input", () => { outputs(); placeSource(id === "impact", id !== "impact"); });
+for (const id of TIME_IDS) $(id).addEventListener("input", outputs);
+for (const id of SILK_IDS) {
   $(id).addEventListener("input", outputs);
   $(id).addEventListener("change", rebuild);
 }
-$("gravity").addEventListener("change", rebuild);
-$("sector").addEventListener("change", rebuild);
-$("failure").addEventListener("change", rebuild);
-$("glue").addEventListener("change", rebuild);
-$("signal").addEventListener("change", () => {
-  if ($("signal").checked) $("sector").checked = true; // Zygiella: thread through free sector
-  $("hint").textContent = $("signal").checked
-    ? "The spider waits in a retreat off the web, one or two legs on a single signal thread through the free sector. One thread carries amplitude and frequency — but no direction. Compare the estimate and accuracy map with on-hub monitoring."
-    : HINTS[state.kind];
+for (const id of Object.keys(CHECKS)) $(id).addEventListener("change", () => {
+  if (id === "signal" && $("signal").checked) $("sector").checked = true;
+  if (id === "sector" && !$("sector").checked) $("signal").checked = false;
+  state.est = null;
   rebuild();
 });
-$("estmode").addEventListener("change", () => W.web_set_estimator(+$("estmode").value));
+$("defaults").addEventListener("click", () => {
+  for (const id of SILK_IDS) $(id).value = SLIDERS[id][4];
+  for (const id of Object.keys(CHECKS)) $(id).checked = CHECKS[id][1];
+  outputs(); rebuild();
+});
+$("estmode").addEventListener("change", () => { W.web_set_estimator(+$("estmode").value); state.sweep = []; });
 $("sound").addEventListener("change", () => setSound($("sound").checked));
-$("rebuild").addEventListener("click", rebuild);
-$("heal").addEventListener("click", () => { W.web_reset(); W.web_hunt_reset(); state.sweep = []; placeSource(false); });
-$("cut").addEventListener("click", () => {
-  const rad = W.web_cut(Math.atan2(state.y, state.x) * 180 / Math.PI);
-  $("status").textContent = `Cut radial #${rad} (toward the prey). Watch the estimate degrade — then heal.`;
-  setTimeout(() => $("status").textContent = "", 6000);
+for (const c of ["t", "l"]) $("ch-" + c).addEventListener("click", () => {
+  state.channel = c;
+  $("ch-t").setAttribute("aria-checked", c === "t"); $("ch-l").setAttribute("aria-checked", c === "l");
 });
-function runCells(cells, label, done) {
-  if (state.busy) return;
-  state.busy = true;
-  for (const id of ["calib", "sweep", "templates", "geometry", "classifyexp", "hunt"])
-    $(id).disabled = true;
-  let i = 0;
-  const step = () => {
-    if (i >= cells.length) {
-      state.busy = false;
-      for (const id of ["calib", "sweep", "templates", "geometry", "classifyexp", "hunt"])
-        $(id).disabled = false;
-      $("prog").style.width = "0%";
-      done();
-      return;
-    }
-    cells[i++]();
-    $("prog").style.width = (100 * i / cells.length) + "%";
-    $("status").textContent = `${label} ${i}/${cells.length}…`;
-    setTimeout(step, 10);
-  };
-  step();
-}
-$("calib").addEventListener("click", () => {
-  const cells = [];
-  W.web_calib_begin();
-  for (const sec of [0, 90, 180, 270])
-    for (const rf of [0.28, 0.45, 0.62, 0.79, 0.95])
-      cells.push(() => {
-        const ratio = W.web_calib_cell(rf, sec);
-        W.web_calib_add(sec, rf * (+$("radius").value / 1000), ratio);
-      });
-  runCells(cells, "Calibrating", () => {
-    W.web_calib_done();
-    $("status").textContent = "Calibration stored — distance estimates now use this web's own ratio curve.";
-    setTimeout(() => $("status").textContent = "", 6000);
-  });
-});
-$("templates").addEventListener("click", () => {
-  const cells = [];
-  W.web_template_begin();
-  for (const rf of [0.35, 0.55, 0.75, 0.92])
-    for (let k = 0; k < 12; k++) {
-      const ang = k * 30 + 15;
-      cells.push(() => { W.web_template_cell_add(rf, ang); });
-    }
-  runCells(cells, "Template library", () => {
-    $("o-templates").textContent = W.web_template_count() + " templates";
-    $("status").textContent = "Template library built for this web — try Estimator: Template vs Dipole, then the accuracy map.";
-    setTimeout(() => $("status").textContent = "", 7000);
-  });
-});
-$("sweep").addEventListener("click", () => {
-  state.sweep = [];
-  const cells = [];
-  for (const rf of [0.35, 0.55, 0.75, 0.92])
-    for (let k = 0; k < 12; k++) {
-      const ang = k * 30 + 15;
-      cells.push(() => {
-        W.web_sweep_cell(rf, ang);
-        const b = new Float64Array(W.memory.buffer, W.web_spectrum_ptr(), 2);
-        const R = +$("radius").value / 1000;
-        state.sweep.push({
-          x: rf * R * Math.cos(ang * Math.PI / 180),
-          y: rf * R * Math.sin(ang * Math.PI / 180),
-          dirErr: b[0], distErr: b[1],
-        });
-      });
-    }
-  runCells(cells, "Accuracy map", () => {
-    const errs = state.sweep.map(d => d.dirErr).sort((a, b) => a - b);
-    const derrs = state.sweep.map(d => d.distErr).sort((a, b) => a - b);
-    const med = a => a[Math.floor(a.length / 2)];
-    $("status").textContent =
-      `Accuracy map: median direction error ${med(errs).toFixed(0)}°, median distance error ${med(derrs).toFixed(0)} mm over ${errs.length} positions.`;
-    setTimeout(() => $("status").textContent = "", 9000);
-  });
-});
-outputs();
-loadWasm().then(() => {
-  rebuild();
-  if (location.hash.length > 1) {
-    try { applyScenario(scenarioFromHash(location.hash)); }
-    catch (e) { $("status").textContent = "Share link not applied: " + e.message; }
-  }
-  requestAnimationFrame(frame);
-}).catch(e => { $("status").textContent = "WebAssembly failed to load: " + e; });
-
-
-// --- hunt game (core state machine; UI only starts it and reports) ---
-const CLASS_NAMES = ["silence", "prey struggle", "wing buzz", "mate plucks", "wind", "rain"];
-let lastHuntText = "";
-function updateHuntStatus(b) {
-  const st = b[56], outcome = b[62];
-  let txt;
-  if (st === 0) return; // keep the explanation / last result
-  else if (st === 1) txt = "🕷 Listening… integrating the leg-sensor estimate.";
-  else if (st === 2) txt = `🕷 Turning toward estimated ${deg360(b[60]).toFixed(0)}° · ${(b[61] * 1000).toFixed(0)} mm (confidence ${b[71].toFixed(2)}).`;
-  else if (st === 3) txt = "🕷 Running to the estimated point…";
-  else if (st === 4) txt = `🎉 Grabbed! Score ${b[64].toFixed(0)}/${b[63].toFixed(0)} hunts. Click the web for new prey, or hunt again.`;
-  else txt = outcome === 3
-    ? `💨 The prey escaped before the spider arrived. Score ${b[64].toFixed(0)}/${b[63].toFixed(0)}.`
-    : `✖ Missed — the estimate was off by more than the 30 mm grab radius. Score ${b[64].toFixed(0)}/${b[63].toFixed(0)}.`;
-  if (txt !== lastHuntText) { lastHuntText = txt; $("hunt-status").textContent = txt; }
-}
-$("hunt").addEventListener("click", () => {
-  if (!W) return;
-  if (![1, 2, 3].includes(state.kind)) {
-    $("hunt-status").textContent = "Choose prey struggle, wing buzz or mate plucks first — there is nothing to hunt in wind, rain or silence.";
+document.addEventListener("keydown", ev => {
+  if (tourIdx >= 0) {
+    if (ev.key === "Escape") tourShow(-1);
+    else if (ev.key === "ArrowRight") tourShow(tourIdx + 1);
+    else if (ev.key === "ArrowLeft" && tourIdx > 0) tourShow(tourIdx - 1);
     return;
   }
-  if (+$("slowmo").value > 5) { $("slowmo").value = 5; outputs(); }
-  lastHuntText = "";
-  if (W.web_hunt_start() > 0.5)
-    $("hunt-status").textContent = "🕷 Listening… (slow motion set to 5× so the hunt plays out)";
+  if (ev.key === " " && (ev.target === document.body || ev.target === $("web"))) { ev.preventDefault(); setPaused(!state.paused); }
 });
-function updateClassifier(b) {
-  const id = Math.round(b[65]);
-  $("classify").innerHTML =
-    `Classifier: <b style="color:var(--ink)">${CLASS_NAMES[id] || "?"}</b> ` +
-    `(score ${b[66].toFixed(2)}) · spectrum peak ${b[67].toFixed(0)} Hz · ` +
-    `centroid ${b[68].toFixed(0)} Hz · burstiness ${b[69].toFixed(2)}`;
+
+// ---------------------------------------------------------------- experiments
+// Every cell is an independent simulation, so they run in a pool of workers,
+// each with its own instance of the core. The live web keeps running.
+const WORKER_SRC = `
+let W;
+onmessage = async ({ data: m }) => {
+  if (m.module) {
+    W = (await WebAssembly.instantiate(m.module, {})).exports;
+    W.web_init(...m.init);
+    new Float64Array(W.memory.buffer, W.web_scratch(), m.library.length).set(m.library);
+    W.web_library_set(m.library.length / 18);
+    W.web_set_estimator(m.mode);
+    postMessage({ ready: true });
+  } else {
+    const n = W[m.fn](...m.args);
+    postMessage({ i: m.i, out: new Float64Array(W.memory.buffer, W.web_scratch(), n).slice() });
+  }
+};`;
+let job = null;
+const EXP_IDS = ["library", "sweep", "geometry", "classifyexp", "stale-btn"];
+function runCells(label, cells) {
+  if (job) return Promise.reject(new Error("busy"));
+  const setup = { module: wasmModule, init: initArgs(), mode: +$("estmode").value,
+    library: scratch(W.web_library_get() * 18).slice() };
+  EXP_IDS.forEach(id => { $(id).disabled = true; });
+  $("progress").hidden = false;
+  const started = performance.now(), out = new Array(cells.length);
+  let next = 0, done = 0;
+  const progress = () => {
+    const left = done ? (performance.now() - started) / done * (cells.length - done) / 1000 : 0;
+    $("prog").style.width = 100 * done / cells.length + "%";
+    $("prog-text").textContent = `${label}: ${done} of ${cells.length}` + (done ? `, about ${Math.ceil(left)} s left` : "");
+  };
+  progress();
+  return new Promise((resolve, reject) => {
+    const workers = [];
+    const finish = err => {
+      workers.forEach(w => w.terminate());
+      job = null;
+      EXP_IDS.forEach(id => { $(id).disabled = false; });
+      $("progress").hidden = true;
+      err ? reject(err) : resolve(out);
+    };
+    job = { cancel: () => finish(new Error("cancelled")) };
+    const store = (i, v) => { out[i] = v; done++; progress(); if (done === cells.length) finish(); };
+    const inline = () => { // no workers here: take turns with the page
+      job.inline = true;
+      const step = () => {
+        if (!job || !job.inline) return;
+        const i = next++;
+        const n = W[cells[i][0]](...cells[i].slice(1));
+        store(i, scratch(n).slice());
+        if (next < cells.length) setTimeout(step, 0);
+      };
+      step();
+    };
+    try {
+      const url = URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
+      const count = clamp((navigator.hardwareConcurrency || 4) - 1, 1, 8);
+      let failed = false;
+      for (let k = 0; k < Math.min(count, cells.length); k++) {
+        const w = new Worker(url);
+        const feed = () => { if (next < cells.length) { const i = next++; w.postMessage({ i, fn: cells[i][0], args: cells[i].slice(1) }); } };
+        w.onmessage = ({ data: m }) => { if (!m.ready) store(m.i, m.out); if (job) feed(); };
+        w.onerror = ev => {
+          if (failed || !job) return;
+          failed = true;
+          if (done === 0) { workers.forEach(v => v.terminate()); next = 0; inline(); }
+          else finish(new Error(ev.message || "a worker failed"));
+        };
+        w.postMessage(setup);
+        workers.push(w);
+      }
+    } catch (e) { inline(); }
+  });
+}
+$("cancel").addEventListener("click", () => job && job.cancel());
+const experiment = (id, fn) => $(id).addEventListener("click", () => {
+  if (id !== "stale-btn") $("results").innerHTML = "";
+  fn().catch(e => { $("results").innerHTML = `<p class="mut">${e.message === "cancelled" ? "Cancelled." : "The experiment stopped: " + e.message}</p>`; });
+});
+const median = a => { const s = [...a].sort((p, q) => p - q), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+async function measureLibrary() {
+  const key = webKey(), n = W.web_library_grid(), g = scratch(n * 2).slice();
+  const cells = Array.from({ length: n }, (_, i) => ["web_template_cell", g[2 * i], g[2 * i + 1]]);
+  const out = await runCells("Measuring library", cells);
+  const lib = scratch(n * 18);
+  out.forEach((t, i) => lib.set(t, i * 18));
+  W.web_library_set(n);
+  libraryKey = key; state.est = null;
+  updateStale();
+  $("results").innerHTML = `<p>${webKey() === key ? "The spider now has a library for this web." : "Library stored, but the web has changed since you started."} Map the accuracy to see what it is worth.</p>`;
+}
+experiment("library", measureLibrary);
+experiment("stale-btn", measureLibrary);
+
+experiment("sweep", async () => {
+  const key = webKey(), R = +$("radius").value / 1000, spots = [];
+  for (const rf of [0.39, 0.61, 0.82]) for (let k = 0; k < 12; k++) spots.push([rf, k * 30 + 7]);
+  const out = await runCells("Mapping accuracy", spots.map(s => ["web_sweep_cell", ...s]));
+  const rows = out.map(([dir, dist, th, r], i) => {
+    const [rf, deg] = spots[i];
+    return { rf, deg, dir, dist, x: rf * R * Math.cos(deg / DEG), y: rf * R * Math.sin(deg / DEG), ex: r * Math.cos(th), ey: r * Math.sin(th) };
+  });
+  if (webKey() === key) state.sweep = rows;
+  $("results").innerHTML = `<p>Median error over ${rows.length} positions: <b class="num">${median(rows.map(r => r.dir)).toFixed(1)}°</b> in direction,
+    <b class="num">${median(rows.map(r => r.dist)).toFixed(0)} mm</b> in distance. Each line on the web runs from a true position to the estimate.</p>
+    <p class="mut" style="margin-top:6px">Always guessing 0.6 of the radius would be ${(median([0.39, 0.61, 0.82].map(v => Math.abs(v - 0.6))) * R * 1000).toFixed(0)} mm off, so distance is the weaker sense.</p>
+    <details><summary>All positions</summary><table><tr><th>distance</th><th>direction</th><th>direction error</th><th>distance error</th></tr>` +
+    rows.map(r => `<tr><td>${(r.rf * R * 1000).toFixed(0)} mm</td><td>${r.deg}°</td><td>${r.dir.toFixed(1)}°</td><td>${r.dist.toFixed(0)} mm</td></tr>`).join("") + `</table></details>`;
+});
+
+experiment("geometry", async () => {
+  const configs = [];
+  for (const radials of [16, 22, 28, 36]) for (const rings of [12, 17, 22]) for (const free of [0, 1]) configs.push({ radials, rings, free });
+  const out = await runCells("Comparing webs", configs.map(c => ["web_geometry_cell", c.radials, c.rings, c.free]));
+  const rows = configs.map((c, i) => ({ ...c, med: out[i][0], mean: out[i][1], silk: out[i][2] })).sort((a, b) => a.silk - b.silk);
+  for (const r of rows) r.best = !rows.some(o => o.silk <= r.silk && o.med <= r.med && (o.silk < r.silk || o.med < r.med));
+  geometryPlot(rows);
+});
+function geometryPlot(rows) {
+  const w = 640, h = 330, L = 44, B = 40, T = 14, R = 14;
+  const x0 = Math.floor(rows[0].silk) - 0.5, x1 = Math.ceil(rows[rows.length - 1].silk) + 0.5;
+  const y1 = nice(Math.max(...rows.map(r => r.med)) * 1.05);
+  const X = v => L + (v - x0) / (x1 - x0) * (w - L - R), Y = v => h - B - v / y1 * (h - B - T);
+  const front = rows.filter(r => r.best);
+  let s = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;max-width:720px;display:block" role="img" aria-label="Direction error against silk length for 24 webs">`;
+  for (let i = 0; i <= 4; i++) { const v = y1 * i / 4;
+    s += `<line x1="${L}" x2="${w - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${COL.line}"/><text x="${L - 7}" y="${Y(v) + 4}" text-anchor="end" fill="${COL.mut}" font-size="12">${+v.toFixed(1)}°</text>`; }
+  for (let v = Math.ceil(x0); v <= x1; v += 2) s += `<text x="${X(v)}" y="${h - B + 18}" text-anchor="middle" fill="${COL.mut}" font-size="12">${v}</text>`;
+  s += `<text x="${(L + w - R) / 2}" y="${h - 4}" text-anchor="middle" fill="${COL.mut}" font-size="12">silk in the web, m</text>`;
+  s += `<polyline fill="none" stroke="${COL.mut}" stroke-width="1.5" points="${front.map(r => X(r.silk) + "," + Y(r.med)).join(" ")}"/>`;
+  rows.forEach((r, i) => {
+    const c = COL.est, name = `${r.radials}×${r.rings}`;
+    s += `<g data-i="${i}"><circle cx="${X(r.silk)}" cy="${Y(r.med)}" r="15" fill="transparent"/>
+      <circle cx="${X(r.silk)}" cy="${Y(r.med)}" r="5" fill="${r.free ? COL.panel : c}" stroke="${r.free ? c : COL.panel}" stroke-width="2" opacity="${r.best ? 1 : 0.55}"/></g>`;
+    if (r === front[0] || r === front[front.length - 1])
+      s += `<text x="${X(r.silk) + (r === front[0] ? 10 : -4)}" y="${Y(r.med) - 10}" text-anchor="${r === front[0] ? "start" : "end"}" fill="${COL.ink}" font-size="12">${name}</text>`;
+  });
+  s += `</svg>`;
+  const best = rows.reduce((a, r) => r.med < a.med ? r : a), cheap = rows.filter(r => r.med <= best.med + 3)[0];
+  const say = r => `${r.radials} radials × ${r.rings} turns${r.free ? " with a free sector" : ""}`;
+  $("results").innerHTML = `<p>Most accurate: ${say(best)}, ${best.med.toFixed(1)}° for ${best.silk.toFixed(1)} m of silk.
+    ${cheap !== best ? `${say(cheap)} comes within 3° of that for ${cheap.silk.toFixed(1)} m.` : ""}</p>
+    <div class="row mut" style="margin:8px 0;gap:16px"><span>Direction error, median of 8 positions, dipole estimator</span>
+    <span><i class="sw" style="background:${COL.est}"></i>full web</span><span><i class="sw ring"></i>free sector</span><span>line: no cheaper web is as accurate</span></div>${s}
+    <details><summary>All webs</summary><table><tr><th>radials</th><th>turns</th><th>free sector</th><th>silk</th><th>median error</th><th>mean error</th></tr>` +
+    rows.map(r => `<tr><td>${r.radials}</td><td>${r.rings}</td><td>${r.free ? "yes" : "no"}</td><td>${r.silk.toFixed(2)} m</td><td>${r.med.toFixed(1)}°</td><td>${r.mean.toFixed(1)}°</td></tr>`).join("") + `</table></details>`;
+  $("results").querySelectorAll("g[data-i]").forEach(g => {
+    const r = rows[+g.dataset.i];
+    hover(g, () => `${say(r)}: ${r.med.toFixed(1)}° for ${r.silk.toFixed(2)} m`, 0);
+  });
 }
 
-// --- geometry optimisation experiment (chunked core cells) ---
-$("geometry").addEventListener("click", () => {
-  const results = [];
+experiment("classifyexp", async () => {
   const cells = [];
-  for (const radials of [16, 22, 28, 36])
-    for (const rings of [12, 17, 22])
-      for (const sector of [0, 1])
-        cells.push(() => {
-          W.web_geometry_cell(radials, rings, sector);
-          const b = new Float64Array(W.memory.buffer, W.web_spectrum_ptr(), 6);
-          results.push({ radials, rings, sector, med: b[0], mean: b[1],
-            silk: b[2], radialSilk: b[3], spiralSilk: b[4] });
-        });
-  runCells(cells, "Geometry sweep", () => {
-    results.sort((a, b2) => a.silk - b2.silk);
-    const pareto = r => !results.some(o => o !== r && o.silk <= r.silk && o.med <= r.med
-      && (o.silk < r.silk || o.med < r.med));
-    const best = results.reduce((a, r) => r.med < a.med ? r : a);
-    const cheap = results.filter(r => r.med <= best.med + 5)
-      .reduce((a, r) => r.silk < a.silk ? r : a);
-    let html = `<table class="exp"><tr><th>radials</th><th>rings</th><th>sector</th>` +
-      `<th>silk m</th><th>median err°</th><th>mean err°</th></tr>`;
-    for (const r of results) {
-      const isDefault = r.radials === 28 && r.rings === 17 && r.sector === 0;
-      html += `<tr class="${pareto(r) ? "pareto" : ""}"><td>${r.radials}${isDefault ? " (default)" : ""}</td>` +
-        `<td>${r.rings}</td><td>${r.sector ? "free" : "—"}</td><td>${r.silk.toFixed(2)}</td>` +
-        `<td>${r.med.toFixed(1)}</td><td>${r.mean.toFixed(1)}</td></tr>`;
-    }
-    html += `</table><div class="hint">Pareto-optimal rows (no cheaper web is also more accurate) ` +
-      `are highlighted. Best accuracy: ${best.radials}×${best.rings}${best.sector ? " free-sector" : ""} ` +
-      `at ${best.med.toFixed(1)}° median dipole error, ${best.silk.toFixed(2)} m of silk. ` +
-      `Cheapest within 5° of best: ${cheap.radials}×${cheap.rings}${cheap.sector ? " free-sector" : ""} ` +
-      `at ${cheap.med.toFixed(1)}°, ${cheap.silk.toFixed(2)} m. Dipole estimator for every geometry, ` +
-      `so the shipped templates cannot rig the comparison.</div>`;
-    $("exp-results").innerHTML = html;
-    $("status").textContent = "Geometry sweep done — table below the experiment buttons.";
-  });
+  for (let k = 0; k < 6; k++) for (let v = 0; v < 6; v++) cells.push([k, v]);
+  const out = await runCells("Testing recognition", cells.map(c => ["web_classify_cell", ...c]));
+  const table = (title, pick) => {
+    const m = Array.from({ length: 6 }, () => Array(6).fill(0)); let ok = 0, n = 0;
+    cells.forEach(([k, v], i) => { if (pick(v)) { m[k][out[i][0]]++; n++; ok += out[i][0] === k; } });
+    return `<div><h3 style="margin:10px 0 6px">${title}: ${ok} of ${n}</h3><table><tr><th>source \\ heard as</th>` +
+      ["silence", "prey", "buzz", "male", "wind", "rain"].map(c => `<th>${c}</th>`).join("") + "</tr>" +
+      m.map((row, k) => `<tr><th>${CLASS[k]}</th>` + row.map((q, j) => // hits blue, mistakes red, depth by count
+        `<td class="cell" style="${q ? `background:${j === k ? "#1757ac" : "#8c3e40"}` : ""}">${q || "·"}</td>`).join("") + "</tr>").join("") + "</table></div>";
+  };
+  $("results").innerHTML = `<p>Each source runs for 0.75 s and is judged from the leg signals alone.</p>
+    <div class="pair">${table("Sources used to set the rules", v => v < 3)}${table("New sources", v => v >= 3)}</div>`;
 });
 
-// --- classification confusion matrix (chunked core cells) ---
-$("classifyexp").addEventListener("click", () => {
-  const matrix = Array.from({ length: 6 }, () => Array(6).fill(0));
-  let correct = 0;
-  const cells = [];
-  for (let kind = 0; kind < 6; kind++)
-    for (let variant = 0; variant < 3; variant++)
-      cells.push(() => {
-        W.web_classify_cell(kind, variant);
-        const b = new Float64Array(W.memory.buffer, W.web_spectrum_ptr(), 9);
-        matrix[kind][Math.round(b[1])]++;
-        if (Math.round(b[1]) === kind) correct++;
-      });
-  runCells(cells, "Classification", () => {
-    let html = `<table class="exp"><tr><th>true \\ pred</th>` +
-      CLASS_NAMES.map(n => `<th>${n}</th>`).join("") + `</tr>`;
-    for (let k = 0; k < 6; k++) {
-      html += `<tr><th>${CLASS_NAMES[k]}</th>` + matrix[k].map((v, j) =>
-        `<td class="${j === k ? "diag" : ""}">${v || ""}</td>`).join("") + `</tr>`;
-    }
-    html += `</table><div class="hint">Accuracy ${correct}/18 = ${(100 * correct / 18).toFixed(0)}% ` +
-      `over 3 variants per class (frequency / position / strength varied). ` +
-      `Rule-based classifier on leg-signal spectrum + burstiness — no ML.</div>`;
-    $("exp-results").innerHTML = html;
-    $("status").textContent = "Confusion matrix done — table below the experiment buttons.";
-  });
-});
-
-// --- scenario save / load / share link ---
-const SCEN_RANGES = {
-  slowmo: [2, 80], motionx: [1, 24], mass: [10, 600], freq: [5, 260],
-  force: [0.02, 2], tension: [60, 1200], emod: [0.5, 14], hum: [0, 100],
-  zeta: [0.02, 1], radials: [12, 40], radius: [80, 300],
-};
-function collectScenario() {
-  const o = { kind: state.kind, x: state.x, y: state.y, estmode: +$("estmode").value };
-  for (const id of Object.keys(SCEN_RANGES)) o[id] = +$(id).value;
-  for (const id of ["gravity", "sector", "showest", "signal", "failure", "glue"])
-    o[id] = $(id).checked;
+// ---------------------------------------------------------------- scenarios
+const RANGES = { mass: [10, 600], freq: [2, 260], force: [0.01, 2], impact: [0, 2], slowmo: [5, 2000], motionx: [0, 100] };
+for (const id of SILK_IDS) RANGES[id] = [SLIDERS[id][1], SLIDERS[id][2]];
+const FLAGS = [...Object.keys(CHECKS), "showest"];
+function collect() {
+  const o = { kind: state.kind, x: +state.x.toFixed(4), y: +state.y.toFixed(4), estmode: +$("estmode").value, colour: $("colour").value };
+  for (const id of Object.keys(RANGES)) o[id] = id === "slowmo" ? Math.round(slowFactor()) : +$(id).value;
+  for (const id of FLAGS) o[id] = $(id).checked;
   return o;
 }
-function validateScenario(o) {
-  if (!o || typeof o !== "object") throw new Error("not a scenario object");
-  const out = {};
-  if (!Number.isInteger(o.kind) || o.kind < 0 || o.kind > 6)
-    throw new Error("kind must be an integer 0..6");
-  out.kind = o.kind;
-  for (const id of ["x", "y"]) {
-    if (!Number.isFinite(o[id]) || Math.abs(o[id]) > 0.45)
-      throw new Error(id + " must be a position within ±0.45 m");
-    out[id] = o[id];
-  }
-  if (![0, 1, 2].includes(o.estmode)) throw new Error("estmode must be 0, 1 or 2");
-  out.estmode = o.estmode;
-  for (const [id, [lo, hi]] of Object.entries(SCEN_RANGES)) {
-    if (!Number.isFinite(o[id]) || o[id] < lo || o[id] > hi)
-      throw new Error(`${id} must be between ${lo} and ${hi}`);
-    out[id] = o[id];
-  }
-  for (const id of ["gravity", "sector", "showest", "signal", "failure", "glue"]) {
-    if (typeof o[id] !== "boolean") throw new Error(id + " must be true or false");
-    out[id] = o[id];
-  }
-  return out;
-}
-function applyScenario(raw) {
-  const o = validateScenario(raw); // throws before touching any state
-  for (const id of Object.keys(SCEN_RANGES)) $(id).value = o[id];
-  for (const id of ["gravity", "sector", "showest", "signal", "failure", "glue"])
-    $(id).checked = o[id];
-  $("estmode").value = o.estmode;
-  state.x = o.x; state.y = o.y;
-  outputs();
-  setKind(o.kind);          // sets scenario UI (may adjust freq)…
-  $("freq").value = o.freq; // …so restore the saved frequency after it
-  outputs();
-  rebuild();                // rebuild web + place source with saved values
-}
-function scenarioHash(o) {
-  const q = new URLSearchParams();
-  q.set("v", "1"); q.set("k", o.kind);
-  q.set("x", o.x.toFixed(4)); q.set("y", o.y.toFixed(4));
-  q.set("est", o.estmode);
-  for (const id of Object.keys(SCEN_RANGES)) q.set(id, o[id]);
-  for (const id of ["gravity", "sector", "showest", "signal", "failure", "glue"])
-    q.set(id, o[id] ? "1" : "0");
-  return "#" + q.toString();
-}
-function scenarioFromHash(hash) {
-  const q = new URLSearchParams(hash.replace(/^#/, ""));
-  if (q.get("v") !== "1") throw new Error("unsupported share-link version");
-  const o = { kind: +q.get("k"), x: +q.get("x"), y: +q.get("y"), estmode: +q.get("est") };
-  for (const id of Object.keys(SCEN_RANGES)) o[id] = +q.get(id);
-  for (const id of ["gravity", "sector", "showest", "signal", "failure", "glue"])
-    o[id] = q.get(id) === "1";
+function validate(o, version) {
+  if (!o || typeof o !== "object") throw new Error("it is empty");
+  o = { ...o };
+  if (version === 1) { // v1 had no spider mass or ring count, and other display scales
+    o.slowmo = clamp(o.slowmo, 5, 2000); o.motionx = 0; o.impact = 0; o.colour = "motion";
+    o.spider = SLIDERS.spider[4]; o.rings = SLIDERS.rings[4];
+  } else if (version !== 2) throw new Error("it was made by a newer version of the lab");
+  if (!Number.isInteger(o.kind) || !(o.kind in KINDS)) throw new Error("unknown source");
+  for (const id of ["x", "y"]) if (!Number.isFinite(o[id]) || Math.abs(o[id]) > 0.45) throw new Error(id + " is out of range");
+  if (![0, 1, 2].includes(o.estmode)) throw new Error("unknown estimator");
+  if (!(o.colour in RAMPS)) throw new Error("unknown colour mode");
+  for (const [id, [lo, hi]] of Object.entries(RANGES))
+    if (!Number.isFinite(o[id]) || o[id] < lo || o[id] > hi) throw new Error(`${id} must be between ${lo} and ${hi}`);
+  for (const id of FLAGS) if (typeof o[id] !== "boolean") throw new Error(id + " must be true or false");
   return o;
+}
+function apply(raw, version) {
+  const o = validate(raw, version); // throws before anything changes
+  for (const id of Object.keys(RANGES)) $(id).value = id === "slowmo" ? slowToSlider(o.slowmo) : o[id];
+  for (const id of FLAGS) $(id).checked = o[id];
+  $("estmode").value = o.estmode; $("colour").value = o.colour;
+  Object.assign(state, { kind: o.kind, x: o.x, y: o.y, est: null });
+  showKind();
+  rebuild();
+}
+function toHash(o) {
+  const q = new URLSearchParams({ v: 2 });
+  for (const [k, v] of Object.entries(o)) q.set(k, typeof v === "boolean" ? +v : v);
+  return "#" + q;
+}
+function fromHash(hash) {
+  const q = new URLSearchParams(hash.slice(1)), v = +q.get("v"), o = {};
+  const num = k => q.has(k) ? +q.get(k) : NaN;
+  o.kind = num(v === 1 ? "k" : "kind"); o.estmode = num(v === 1 ? "est" : "estmode");
+  o.x = num("x"); o.y = num("y"); o.colour = q.get("colour");
+  for (const id of Object.keys(RANGES)) o[id] = num(id);
+  for (const id of FLAGS) o[id] = q.get(id) === "1";
+  return [o, v];
 }
 $("share").addEventListener("click", async () => {
-  const url = location.href.split("#")[0] + scenarioHash(collectScenario());
-  try { history.replaceState(null, "", url); } catch (e) { /* file:// shells */ }
-  try {
-    await navigator.clipboard.writeText(url);
-    $("status").textContent = "Share link copied — it encodes scenario, prey position, sliders, toggles and estimator.";
-  } catch (e) {
-    $("status").textContent = "Copy this share link: " + url;
-  }
+  const url = location.href.split("#")[0] + toHash(collect());
+  try { history.replaceState(null, "", url); } catch (e) { /* some file:// shells refuse */ }
+  try { await navigator.clipboard.writeText(url); say("Link copied."); }
+  catch (e) { say("Copy the link from the address bar."); }
 });
 $("save").addEventListener("click", () => {
-  const doc = { format: "spiderweb-scenario", version: 1, state: collectScenario() };
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2)],
-    { type: "application/json" }));
-  a.download = "spiderweb-scenario.json";
-  a.click();
-  URL.revokeObjectURL(a.href);
-  $("status").textContent = "Scenario saved as spiderweb-scenario.json.";
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ format: "spiderweb-scenario", version: 2, state: collect() }, null, 2)], { type: "application/json" }));
+  a.download = "spiderweb-scenario.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 $("load").addEventListener("click", () => $("load-file").click());
 $("load-file").addEventListener("change", async ev => {
-  const file = ev.target.files[0];
-  ev.target.value = "";
+  const file = ev.target.files[0]; ev.target.value = "";
   if (!file) return;
   try {
     const doc = JSON.parse(await file.text());
-    if (!doc || doc.format !== "spiderweb-scenario")
-      throw new Error("not a spiderweb-scenario file");
-    if (doc.version !== 1) throw new Error("unsupported scenario version " + doc.version);
-    applyScenario(doc.state);
-    $("status").textContent = "Scenario loaded from " + file.name + ".";
-  } catch (e) {
-    $("status").textContent = "Scenario not loaded (state unchanged): " + e.message;
-  }
+    if (!doc || doc.format !== "spiderweb-scenario") throw new Error("it is not a scenario file");
+    apply(doc.state, doc.version);
+    say("Opened " + file.name + ".");
+  } catch (e) { say(`Could not open ${file.name}: ${e.message}. Nothing changed.`); }
 });
 
-// --- guided tour ---
+// ---------------------------------------------------------------- tour
 const TOUR = [
-  ["#card-scenario", "1 · Scenarios",
-   "Pick a vibration source: struggling prey, wing buzz, mate plucks, wind, rain or a single pluck. Sliders set prey mass, frequency and force — and slow motion, because real wave propagation is over in milliseconds."],
-  ["#card-web", "2 · The web",
-   "Thread colour is tension, amber glow is transverse oscillation (exaggerated, see the slider). The amber dot is the true source; the blue ring is where the spider thinks it is. Click anywhere to drop the prey there."],
-  ["#card-estimate", "3 · The spider's estimate",
-   "Direction from comparing leg amplitudes, distance from the transverse/longitudinal ratio. Both dipole cues are shown separately — when they disagree, confidence falls. The classifier below the spectrum names the source type from the leg signal alone."],
-  ["#spec", "4 · Leg sensors & spectrum",
-   "Eight leg bars are the raw sensor pattern the estimator reads. The spectrum separates buzz (narrow high peak), prey (burst-gated, mid-band), mate plucks (sparse impulses) and wind (low-frequency)."],
-  ["#card-hunt", "5 · Hunt game",
-   "Start hunt: the spider listens, turns toward its estimated direction and runs to the estimated point, racing the prey escape meter. It never sees the true position — estimation error becomes missed prey. Try signal-thread mode."],
-  ["#card-silk", "6 · Web & silk",
-   "Radial tension and silk stiffness set the two wave speeds; humidity supercontracts dragline; the free sector and signal thread reproduce Zygiella's retreat strategy; glue microstructure makes spiral attenuation frequency-dependent."],
-  ["#card-exp", "7 · Experiments",
-   "Calibrate the distance ratio, build a template library, map localisation accuracy, sweep web geometry against silk cost, and run the classification confusion matrix. Hold the pointer over any control for a short explanation."],
+  ["#scenarios", "Pick a source", "Prey, wing buzz, a courting male, wind, rain, a single touch, or nothing. The controls on the card below it change to match."],
+  ["#stage", "Watch the web", "Brighter threads swing further. Click to move the source, drag to tilt the web. The filled dot is the truth, the ring is the spider's guess."],
+  ["#card-estimate", "Check its guess", "Direction usually lands within a few degrees. Distance is harder, as it is for real spiders."],
+  ["#card-legs", "See what the legs feel", "Each spoke is a leg. The swing pattern leans towards the prey. Tension is sharper but less reliable. The spectrum below tells prey from wind and rain."],
+  ["#hunt", "Let it hunt", "The spider commits to its guess and runs. Then turn on the signal thread under Web and silk, and try again without a sense of direction."],
+  ["#card-silk", "Change the web", "Wet the silk, loosen it, load it with a heavy spider. The estimate gets worse until the spider learns the new web."],
+  ["#card-exp", "Run experiments", "Measure that library, map accuracy over the whole web, or find out how much silk good hearing costs."],
 ];
 let tourIdx = -1;
 function tourShow(i) {
   document.querySelectorAll(".tour-outline").forEach(el => el.classList.remove("tour-outline"));
-  tourIdx = i;
-  if (i < 0 || i >= TOUR.length) { $("tour").classList.remove("on"); tourIdx = -1; return; }
-  const [sel, title, text] = TOUR[i];
-  const el = document.querySelector(sel);
-  if (el) {
-    el.classList.add("tour-outline");
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-  $("tour-title").textContent = title;
-  $("tour-text").textContent = text;
-  $("tour-count").textContent = `${i + 1} / ${TOUR.length}`;
+  tourIdx = i >= 0 && i < TOUR.length ? i : -1;
+  $("tour").classList.toggle("on", tourIdx >= 0);
+  if (tourIdx < 0) return;
+  const [sel, title, text] = TOUR[i], el = document.querySelector(sel);
+  el.classList.add("tour-outline");
+  el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth", block: "center" });
+  $("tour-title").textContent = title; $("tour-text").textContent = text;
+  $("tour-count").textContent = `${i + 1} of ${TOUR.length}`;
   $("tour-back").disabled = i === 0;
-  $("tour-next").textContent = i === TOUR.length - 1 ? "Finish ✓" : "Next →";
-  $("tour").classList.add("on");
+  $("tour-next").textContent = i === TOUR.length - 1 ? "Done" : "Next";
 }
-$("tour-btn").addEventListener("click", () => tourShow(0));
+$("tour-btn").addEventListener("click", () => { tourShow(0); $("tour-next").focus(); });
 $("tour-back").addEventListener("click", () => tourShow(tourIdx - 1));
 $("tour-next").addEventListener("click", () => tourShow(tourIdx + 1));
 $("tour-close").addEventListener("click", () => tourShow(-1));
-document.addEventListener("keydown", ev => {
-  if (tourIdx < 0) return;
-  if (ev.key === "Escape") tourShow(-1);
-  else if (ev.key === "ArrowRight") tourShow(tourIdx + 1);
-  else if (ev.key === "ArrowLeft") tourShow(tourIdx - 1);
+
+// ---------------------------------------------------------------- tooltips
+const tip = $("tip"); let tipTimer = 0;
+function tipAt(text, x, y) {
+  tip.textContent = text; tip.classList.add("on");
+  const r = tip.getBoundingClientRect();
+  tip.style.left = clamp(x, 8, innerWidth - r.width - 8) + "px";
+  tip.style.top = (y + r.height + 8 > innerHeight ? y - r.height - 34 : y) + "px";
+}
+const tipHide = () => { clearTimeout(tipTimer); tip.classList.remove("on"); };
+function hover(el, text, delay) {
+  el.addEventListener("pointerenter", () => {
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => { const r = el.getBoundingClientRect(); tipAt(text(), r.left, r.bottom + 8); }, delay);
+  });
+  el.addEventListener("pointerleave", tipHide);
+}
+document.querySelectorAll("[data-tip]").forEach(el => {
+  hover(el, () => el.dataset.tip, 600);
+  el.addEventListener("pointerdown", tipHide);
 });
+$("spec").addEventListener("pointermove", ev => {
+  if (!specData) return;
+  const x = ev.clientX - $("spec").getBoundingClientRect().left, { f, a, X, unit } = specData;
+  let i = 0; for (let k = 0; k < f.length; k++) if (Math.abs(X(f[k]) - x) < Math.abs(X(f[i]) - x)) i = k;
+  tipAt(`${f[i].toFixed(0)} Hz: ${fmt(a[i])} ${unit}`, ev.clientX + 12, ev.clientY + 16);
+});
+$("traces").addEventListener("pointermove", ev => {
+  if (!traceData) return;
+  const r = $("traces").getBoundingClientRect(), { all, unit, rowH, x0, sx } = traceData;
+  const leg = clamp(Math.floor((ev.clientY - r.top) / rowH), 0, 7), i = clamp(Math.round((ev.clientX - r.left - x0) / sx), 0, SHOW - 1);
+  const v = all[leg * TRACE + TRACE - SHOW + i];
+  tipAt(`Leg ${leg + 1}, ${SHOW - 1 - i} ms ago: ${v < 0 ? "−" : ""}${fmt(Math.abs(v))} ${unit}`, ev.clientX + 12, ev.clientY + 16);
+});
+$("spec").addEventListener("pointerleave", tipHide);
+$("traces").addEventListener("pointerleave", tipHide);
 
-// --- hold-to-explain tooltips: hover (or long-press) ~0.9 s over an item
-const TIPS = {
-  web: "The web. Thread colour = tension (warm = overloaded), amber glow + offset = transverse oscillation. Click anywhere to drop the source there.",
-  slowmo: "Slow motion: simulated time runs this many times slower than real time, so wave propagation becomes visible.",
-  motionx: "Visual exaggeration of transverse thread displacement. Physics is unchanged; ×1 is near true scale (oscillations are millimetres).",
-  mass: "Prey mass attached to the web. Heavier prey sags the web more and couples more strongly to the threads.",
-  freq: "Struggle / buzz frequency. Wing buzz is ~100–250 Hz; struggling prey is slower and burst-gated.",
-  force: "Struggle force amplitude. Radial prestress is 0.3 mN — forces near or above that are strongly nonlinear and can break threads.",
-  tension: "Radial thread prestress. Transverse wave speed is sqrt(T/μ): tighter web, faster signals.",
-  emod: "Dragline silk stiffness (Young's modulus). Sets the longitudinal wave speed sqrt(E/ρ) — the fast tension signal.",
-  hum: "Humidity: dragline supercontracts when wet, losing stiffness and tension. Longitudinal signals slow dramatically.",
-  zeta: "Capture-spiral damping ratio. The gluey spiral is the web's shock absorber; high damping localises vibration.",
-  radials: "Number of radial threads. More radials = finer angular sampling for the legs, slower simulation.",
-  radius: "Capture-area radius of the web.",
-  gravity: "Vertical web under gravity. Sag couples transverse motion into tension fluctuations — without it the localisation cue largely vanishes.",
-  sector: "Zygiella-style free sector: a wedge with no capture spiral, where the signal thread runs to the retreat.",
-  showest: "Show the estimator's guessed prey position (blue ring) and direction ray.",
-  signal: "Spider waits in a retreat off the web, legs on one signal thread. Amplitude and frequency arrive, direction does not — compare the estimate.",
-  failure: "Nonlinear silk, thread breaking and fatigue, and prey escape. Strong prey saws through the capture spiral and tears free.",
-  sound: "Sonify the leg signals: pitch = spectrum peak, loudness = leg envelope, stereo pan = estimated direction. Thread breaks snap.",
-  estmode: "Dipole = Mortimer amplitude-comparison cues. Template = match the full 8-leg pattern against a measured library. Fused = both, confidence-weighted.",
-  rebuild: "Rebuild the web with the current silk/geometry parameters (calibration and templates are kept).",
-  cut: "Cut the radial thread pointing at the prey. Watch the estimate degrade — real spiders still localise, worse.",
-  heal: "Restore all threads, reset motion, damage and escape progress.",
-  calib: "Measure the transverse/longitudinal amplitude ratio at known distances in 4 sectors; the estimator inverts it for distance.",
-  templates: "Measure the full 8-leg amplitude pattern at 48 known positions for template-matching estimation on this web.",
-  sweep: "Test the estimator on a grid of true prey positions. Dots are coloured by direction error; medians appear in the status line.",
-  spec: "Leg-tension spectrum: struggle/buzz frequency peaks here; wind is low-frequency, rain is broadband.",
-  legs: "RMS tension fluctuation in each of the eight leg threads — the raw sensor pattern the estimator reads.",
-  hunt: "Turn-and-run hunt: the spider listens, turns to its estimated direction and runs to the estimated point. Decisions use only the leg-sensor estimate; the escape meter is the timer.",
-  geometry: "Sweep radial count, ring count and free sector; score dipole direction error against total silk length. Pareto-optimal webs are highlighted in the table.",
-  classifyexp: "Run 18 known sources (6 classes × 3 variants) through the rule-based classifier and show the confusion matrix.",
-  share: "Copy a link encoding the current scenario, prey position, sliders, toggles and estimator mode in the URL hash.",
-  save: "Download the current scenario as a versioned JSON file.",
-  load: "Load a scenario JSON file. Invalid files are rejected without changing the current state.",
-  "tour-btn": "Stepped guided tour of the lab: scenarios, web, estimate, sensors, hunt, silk and experiments.",
-  glue: "Glue-droplet viscoelastic spiral: a Maxwell arm in parallel with the flagelliform spring makes spiral stiffness and attenuation frequency-dependent.",
-  classify: "Live rule-based classification of the leg signal: spectrum peak/centroid and burstiness separate prey, buzz, mate, wind, rain and silence.",
-};
-const SCEN_TIPS = {
-  1: "Prey struggling in bursts: broadband force + attached mass + impact. The classic localisation problem.",
-  2: "Wing buzz: continuous high-frequency vibration, like a trapped bee or fly.",
-  3: "Mate plucking at the web edge: periodic impulses a female must not mistake for prey.",
-  4: "Wind: distributed low-frequency forcing. The spider must ignore it — watch confidence collapse.",
-  5: "Rain: random droplet impulses across the web.",
-  6: "Single pluck: one impulse — watch transverse and longitudinal wavefronts race to the hub.",
-  0: "No source: the web settles to its gravity-sagged equilibrium.",
-};
-(function initTips() {
-  const tip = document.createElement("div");
-  tip.id = "tip";
-  document.body.appendChild(tip);
-  let timer = null, current = null;
-  function show(el, text) {
-    tip.textContent = text;
-    const r = el.getBoundingClientRect();
-    tip.style.left = Math.min(window.innerWidth - 300, Math.max(8, r.left)) + "px";
-    tip.style.top = (r.bottom + 8) + "px";
-    tip.classList.add("on");
-    const tr = tip.getBoundingClientRect();
-    if (tr.bottom > window.innerHeight - 8)
-      tip.style.top = Math.max(8, r.top - tr.height - 8) + "px";
+// ---------------------------------------------------------------- start
+outputs();
+loadWasm().then(() => {
+  libraryKey = webKey(); // the shipped library belongs to the default web
+  $("slowmo").value = slowToSlider(state.presets[1].slowmo);
+  showKind(); rebuild(); placeSource(true);
+  state.ready = true;
+  if (location.hash.length > 1) {
+    try { apply(...fromHash(location.hash)); }
+    catch (e) { say(`This link could not be used: ${e.message}. Showing the default web.`, 0); }
   }
-  function hide() { tip.classList.remove("on"); current = null; clearTimeout(timer); }
-  function bind(el, text) {
-    if (!el || !text) return;
-    el.addEventListener("pointerenter", () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => { current = el; show(el, text); }, 900);
-    });
-    el.addEventListener("pointerleave", hide);
-    el.addEventListener("pointerdown", () => { if (current !== el) hide(); });
-  }
-  for (const [id, text] of Object.entries(TIPS)) {
-    const el = document.getElementById(id);
-    bind(el, text);
-    // also bind the label of a slider/toggle row, where people actually hover
-    const row = el && el.closest(".ctl, .chk label");
-    if (row && row !== el) bind(row, text);
-  }
-  document.querySelectorAll("#scenarios button").forEach(btn =>
-    bind(btn, SCEN_TIPS[btn.dataset.k]));
-  document.querySelectorAll(".stats > div").forEach(el =>
-    bind(el, "Live estimator readout. Angles are shown in [0°, 360°); direction/distance error compare the estimate with the true source position."));
-})();
-
+  requestAnimationFrame(frame);
+}).catch(e => { say("The simulation could not start: " + e.message, 0); });
 </script>
 </body>
 </html>

@@ -14,17 +14,22 @@ and browser (WASM).
   127.0.0.1 and opens your browser. Fully offline, nothing to install.
   Close the console window to stop.
 - **Browser**: open `web/index.html` (single file, WASM embedded).
-- **CLI**: `spiderweb validate [--quick] | calibrate | localize | localize-template | hunt | geometry | classify [--verbose] | glue | escape [mN] | bench | scenario | legs <deg> <r_frac>`
+- **CLI**: `spiderweb <command>`
 
-Click the web to drop prey there. Try the **guided tour**, then: wing
-buzz vs wind (spectrum + classifier readout), **Start hunt** (the spider
-acts on its estimate only — then try it in signal-thread mode),
-humidity 100% (supercontraction), cutting the radial to the prey, the
-Zygiella free sector, *Calibrate estimator*, *Localisation accuracy
-map*, *Web geometry optimisation* and the *classification confusion
-matrix*. **Copy share link** encodes the whole scenario in the URL;
-scenarios also save/load as versioned JSON. Hold the pointer over any
-control for a short explanation.
+| command | what it does |
+|---|---|
+| `validate [--quick]` | check the solver against theory; exit code 1 on failure |
+| `localize [--build]` | localisation error of each estimator (`--build` measures a library first) |
+| `library` | swing contrast against distance in the shipped library |
+| `hunt`, `geometry`, `classify [--verbose]`, `glue` | the experiments in docs/PHYSICS.md |
+| `escape [mN]`, `legs <deg> <r/R> [key=value …]`, `scenario` | single runs |
+| `templates` | regenerate `src/templates_default.rs` |
+| `bench` | solver speed |
+
+Click the web to drop prey there. The filled dot is the true position, the
+ring is the spider's estimate. Try the guided tour, then **Start hunt**, the
+signal thread, 100% humidity, or cutting the radial that leads to the prey.
+**Copy link** puts the whole scenario in the URL.
 
 ## Build from source
 
@@ -32,15 +37,23 @@ Needs Rust (https://rustup.rs). No crates are downloaded.
 
 ```
 cargo build --release          # CLI + GUI (GUI embeds web/index.html)
-./build-wasm.sh                # rebuild WASM + single-file web app
+./build-wasm.sh                # rebuild WASM, web/index.html and the Pages copy index.html
 build-windows.bat              # on Windows: rebuild the .exe files
 cargo test --release           # physics tests
 ```
 
+After a change to the physics or the default web, regenerate the shipped
+library (a test fails if it is stale):
+
+```
+spiderweb templates > /tmp/t.rs && mv /tmp/t.rs src/templates_default.rs
+```
+
 ## Layout
 
-- `src/lib.rs` — the physics core (network, sources, sensors, estimator,
-  calibration, validation anchors)
+- `src/lib.rs` — the physics core (network, sources, sensors, estimators,
+  experiments, validation checks)
+- `src/templates_default.rs` — generated pattern library
 - `src/wasm.rs` — hand-written WASM exports (zero imports)
 - `src/ui.html` — the lab interface (WASM embedded at build time)
 - `src/main.rs` — CLI; `src/bin/spiderweb-gui.rs` — desktop GUI server

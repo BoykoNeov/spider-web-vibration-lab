@@ -1,392 +1,319 @@
-//! CLI: validate / calibrate / localize / bench / scenario
+//! Command-line front end to the physics core. Experiments run in parallel
+//! across CPU cores.
 use spiderweb::*;
+use std::f64::consts::PI;
 use std::time::Instant;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let cmd = args.first().map(|s| s.as_str()).unwrap_or("help");
+    let cmd = args.first().map_or("help", |s| s.as_str());
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let num = |i: usize, default: f64| args.get(i).and_then(|v| v.parse().ok()).unwrap_or(default);
     let p = Params::default();
     match cmd {
         "validate" => {
-            println!("Spider-web vibration lab v{} — validation anchors", env!("CARGO_PKG_VERSION"));
-            println!("web: {} radials, {} rings, R={:.0} mm, c_transverse={:.0} m/s, c_longitudinal={:.0} m/s, dt={:.2} us",
-                p.radials, p.rings, p.radius * 1000.0, p.c_transverse(), p.c_longitudinal(),
-                Sim::new(p.clone()).dt * 1e6);
-            let anchors = validate_inner(&p, !args.iter().any(|a| a == "--quick"));
-            let mut passed = 0;
-            for a in &anchors {
-                let ok = a.pass();
-                if ok { passed += 1; }
-                println!("[{}] {:52} model={:.5} {}  expected~{:.5}  ({})",
-                    if ok { "PASS" } else { "FAIL" }, a.name, a.model, a.unit, a.expected, a.note);
-            }
-            println!("{}/{} anchors pass", passed, anchors.len());
-        }
-        "calibrate" => {
-            let t = Instant::now();
-            let calib = calibrate(&p);
-            println!("calibration ({:.2} s): r[m]  trans/long ratio [m/N]", t.elapsed().as_secs_f64());
-            for (sec, table) in &calib {
-                print!("  sector {:5.0} deg:", sec * 180.0 / std::f64::consts::PI);
-                for (r, q) in table {
-                    print!("  r={:.3} ratio={:.3}", r, q);
-                }
-                println!();
+            if !validate_cmd(&p, !flag("--quick")) {
+                std::process::exit(1);
             }
         }
-        "localize" => {
-            let calib = calibrate(&p);
-            println!("calib: {:?}", calib);
-            println!(" r_true  theta_true  dir_err_deg  dist_err_mm  r_est");
-            let mut des = Vec::new();
-            let mut res = Vec::new();
-            for rf in [0.35, 0.55, 0.75, 0.92] {
-                for k in 0..8 {
-                    let ang = k as f64 * std::f64::consts::PI / 4.0 + 0.31;
-                    let (de, re, _et, er) = localize_test(&p, &calib, rf * p.radius, ang);
-                    des.push(de);
-                    res.push(re);
-                    println!("  {:.3}   {:6.1} deg   {:7.1}      {:7.1}     {:.3}",
-                        rf * p.radius, ang * 180.0 / std::f64::consts::PI, de, re * 1000.0, er);
-                }
-            }
-            des.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            res.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let n = des.len();
-            println!("median dir err {:.1} deg, p90 {:.1} deg; median dist err {:.1} mm, p90 {:.1} mm",
-                des[n / 2], des[(n as f64 * 0.9) as usize], res[n / 2] * 1000.0,
-                res[(n as f64 * 0.9) as usize] * 1000.0);
-        }
-        "bench" => {
-            let mut sim = Sim::new(p.clone());
-            sim.set_source(Source { kind: SourceKind::Prey, ..Default::default() });
-            let t = Instant::now();
-            sim.advance_sampled(0.2);
-            let el = t.elapsed().as_secs_f64();
-            println!("nodes={} springs={} dt={:.2} us; 0.2 s physics in {:.3} s wall ({:.1}x real time)",
-                sim.n, sim.springs.len(), sim.dt * 1e6, el, 0.2 / el);
-            // transverse dipole for comparison
-            let (mut sx, mut sy, mut tot) = (0.0, 0.0, 0.0);
-            for leg in 0..8 {
-                let b = sim.env_trans[leg].sqrt();
-                sx += b * sim.leg_angle[leg].cos();
-                sy += b * sim.leg_angle[leg].sin();
-                tot += b;
-            }
-            println!("transverse vector-sum theta {:.1} conf {:.2}",
-                sy.atan2(sx) * 180.0 / std::f64::consts::PI,
-                (sx * sx + sy * sy).sqrt() / tot.max(1e-18));
-            let (th, r, conf, ratio) = sim.estimate();
-            println!("estimate theta={:.1} deg r={:.3} m conf={:.2} ratio={:.0}",
-                th * 180.0 / std::f64::consts::PI, r, conf, ratio);
-        }
-        "scenario" => {
-            // CSV time series of leg envelopes for a struggling prey
-            let mut sim = Sim::new(p.clone());
-            sim.calib = calibrate(&p);
-            sim.set_source(Source { kind: SourceKind::Prey, impact_v: 0.8, ..Default::default() });
-            println!("t,est_theta_deg,est_r_m,conf,max_z_mm,env_long_max_uN,env_trans_max_um");
-            for i in 0..25 {
-                sim.advance_sampled(0.01);
-                let (th, r, conf, _) = sim.estimate();
-                let el = sim.env_long.iter().map(|v| v.sqrt()).fold(0.0, f64::max);
-                let et = sim.env_trans.iter().map(|v| v.sqrt()).fold(0.0, f64::max);
-                println!("{:.2},{:.1},{:.3},{:.2},{:.2},{:.1},{:.1}",
-                    (i + 1) as f64 * 0.01, th * 180.0 / std::f64::consts::PI, r, conf,
-                    sim.max_z() * 1000.0, el * 1e6, et * 1e6);
-            }
-        }
-        "legs" => {
-            // diagnostic: leg envelope pattern for a prey at a known spot
-            let ang: f64 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(30.0);
-            let rf: f64 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(0.65);
-            let mut p = p.clone();
-            let mut freq = 35.0f64;
-            let mut mass_mg = 80.0f64;
-            let mut dur = 0.15f64;
-            let mut kind = SourceKind::Prey;
-            for kv in args.iter().skip(3) {
-                let mut it = kv.splitn(2, '=');
-                let (k, v) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
-                let fv: f64 = v.parse().unwrap_or(0.0);
-                match k {
-                    "gravity" => p.gravity = fv > 0.5,
-                    "spider_mg" => p.spider_mass = fv * 1e-6,
-                    "hub_damp" => p.hub_damp = fv,
-                    "sensor_ring" => p.sensor_ring = fv as usize,
-                    "freq" => freq = fv,
-                    "buzz" => kind = SourceKind::Buzz,
-                    "air" => p.air_damp = fv,
-                    "zeta_r" => p.zeta_radial = fv,
-                    "tension" => p.radial_tension = fv * 1e-6,
-                    "signal" => { p.signal_thread = fv > 0.5; p.free_sector = fv > 0.5; }
-                    "failure" => p.failure = fv > 0.5,
-                    "glue" => p.glue = fv > 0.5,
-                    "mass_mg" => mass_mg = fv,
-                    "dur" => dur = fv,
-                    _ => {}
-                }
-            }
-            let mut sim = Sim::new(p.clone());
-            let a = ang * std::f64::consts::PI / 180.0;
-            sim.set_source(Source { kind, freq, mass: mass_mg * 1e-6,
-                x: rf * p.radius * a.cos(), y: rf * p.radius * a.sin(),
-                impact_v: 0.0, ..Default::default() });
-            sim.advance_sampled(dur);
-            for leg in 0..8 {
-                println!("leg {} angle {:7.1} radial {:2} env_long {:8.2} uN env_trans {:8.1} um",
-                    leg, sim.leg_angle[leg] * 180.0 / std::f64::consts::PI, sim.leg_radial[leg],
-                    sim.env_long[leg].sqrt() * 1e6, sim.env_trans[leg].sqrt() * 1e6);
-            }
-            // transverse dipole for comparison
-            let (mut sx, mut sy, mut tot) = (0.0, 0.0, 0.0);
-            for leg in 0..8 {
-                let b = sim.env_trans[leg].sqrt();
-                sx += b * sim.leg_angle[leg].cos();
-                sy += b * sim.leg_angle[leg].sin();
-                tot += b;
-            }
-            println!("transverse vector-sum theta {:.1} conf {:.2}",
-                sy.atan2(sx) * 180.0 / std::f64::consts::PI,
-                (sx * sx + sy * sy).sqrt() / tot.max(1e-18));
-            let (th, r, conf, ratio) = sim.estimate();
-            println!("true theta {:.0} r {:.3}; est theta {:.1} r {:.3} conf {:.2} ratio {:.2}",
-                ang, rf * p.radius, th * 180.0 / std::f64::consts::PI, r, conf, ratio);
-        }
-        "templates" => {
-            // print the default template library as Rust source
-            // (cells measured in parallel; same cells as build_templates)
-            let cells: Vec<(f64, f64)> = [0.35, 0.55, 0.75, 0.92].iter()
-                .flat_map(|&rf| (0..12).map(move |k|
-                    (rf * p.radius, k as f64 * std::f64::consts::PI / 6.0
-                        + std::f64::consts::PI / 12.0)))
-                .collect();
-            let templates: Vec<Template> = std::thread::scope(|scope| {
-                let handles: Vec<_> = cells.iter().map(|&(r, theta)| {
-                    let p = &p;
-                    scope.spawn(move || template_cell(p, r, theta))
-                }).collect();
-                handles.into_iter().map(|h| h.join().unwrap()).collect()
-            });
-            println!("/// Default template library for the default web, measured");
-            println!("/// 2026-12-21 (`spiderweb templates` regenerates it).");
-            println!("pub fn default_templates() -> Vec<Template> {{");
-            println!("    vec![");
-            for t in &templates {
-                let pat: Vec<String> = t.pattern.iter().map(|v| format!("{:.4}", v)).collect();
-                println!("        Template {{ theta: {:.6}, r: {:.4}, pattern: [{}] }},",
-                    t.theta, t.r, pat.join(", "));
-            }
-            println!("    ]");
-            println!("}}");
-        }
-        "localize-template" => {
-            // estimator modes on a grid, sharing each simulation;
-            // uses shipped default templates + calibration unless --build
-            let build = args.iter().any(|a| a == "--build");
-            let templates = if build { build_templates(&p) } else { default_templates() };
-            let calib = if build { calibrate(&p) } else { default_calib() };
-            println!("templates={} calib_sectors={}", templates.len(), calib.len());
-            let mut des: [Vec<f64>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-            let mut res: [Vec<f64>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-            for rf in [0.45, 0.7, 0.9] {
-                for k in 0..8 {
-                    let ang = k as f64 * std::f64::consts::PI / 4.0 + 0.31;
-                    let mut sim = Sim::new(p.clone());
-                    sim.calib = calib.clone();
-                    sim.templates = templates.clone();
-                    sim.set_source(Source { kind: SourceKind::Prey,
-                        x: rf * p.radius * ang.cos(), y: rf * p.radius * ang.sin(),
-                        ..Default::default() });
-                    sim.advance_sampled(0.10);
-                    let mut acc = [(0.0,0.0,0.0,0.0); 3];
-                    for _ in 0..15 {
-                        sim.advance_sampled(0.01);
-                        for mode in 0..3u8 {
-                            sim.estimator_mode = mode;
-                            let (t, r, conf, _) = sim.estimate();
-                            let w = conf.max(0.02);
-                            let a = &mut acc[mode as usize];
-                            a.0 += w*t.cos(); a.1 += w*t.sin(); a.2 += w*r; a.3 += w;
-                        }
-                    }
-                    for mode in 0..3 {
-                        let (sx, sy, sr, sw) = acc[mode];
-                        let et = sy.atan2(sx);
-                        let mut dth = (et-ang).abs() % (2.0*std::f64::consts::PI);
-                        if dth > std::f64::consts::PI { dth = 2.0*std::f64::consts::PI - dth; }
-                        des[mode].push(dth*180.0/std::f64::consts::PI);
-                        res[mode].push((sr/sw - rf*p.radius).abs()*1000.0);
-                    }
-                }
-            }
-            for mode in 0..3 {
-                des[mode].sort_by(|a,b| a.partial_cmp(b).unwrap());
-                res[mode].sort_by(|a,b| a.partial_cmp(b).unwrap());
-                let n = des[mode].len();
-                println!("mode {} ({}): median dir err {:.1} deg p90 {:.1}; median dist err {:.0} mm p90 {:.0}",
-                    mode, ["dipole","template","fused"][mode],
-                    des[mode][n/2], des[mode][(n as f64*0.9) as usize],
-                    res[mode][n/2], res[mode][(n as f64*0.9) as usize]);
-            }
-        }
-        "escape" => {
-            // strong prey: thread damage + escape timeline
-            let force: f64 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(1.2);
-            let mut sim = Sim::new(p.clone());
-            sim.set_source(Source { kind: SourceKind::Prey, force: force*1e-3,
-                mass: 3.0e-4, impact_v: 1.2, ..Default::default() });
-            for i in 0..25 {
-                sim.advance_sampled(0.1);
-                let max_strain = sim.springs.iter().filter(|sp| sp.alive)
-                    .map(|sp| sp.tension / sp.ea).fold(0.0, f64::max);
-                println!("t={:.1}s broken={} escape={:.2} escaped={} max_z={:.1}mm max_strain={:.2}",
-                    (i+1) as f64*0.1, sim.broken_count, sim.escape_progress,
-                    sim.escaped, sim.max_z()*1000.0, max_strain);
-                if sim.escaped { break; }
-            }
-        }
-
-        "hunt" => {
-            // turn-and-run hunt: decisions from estimate() only (D15)
-            let positions: Vec<(f64, f64)> = [0.55, 0.8].iter()
-                .flat_map(|&rf| [25.0f64, 115.0, 205.0, 295.0].iter()
-                    .map(move |&deg| (rf, deg)))
-                .collect();
-            for signal in [false, true] {
-                let results: Vec<HuntResult> = std::thread::scope(|scope| {
-                    let handles: Vec<_> = positions.iter().map(|&(rf, deg)| {
-                        let p = &p;
-                        scope.spawn(move || hunt_test(
-                            p, rf * p.radius,
-                            deg * std::f64::consts::PI / 180.0, signal))
-                    }).collect();
-                    handles.into_iter().map(|h| h.join().unwrap()).collect()
-                });
-                let wins = results.iter().filter(|r| r.success).count();
-                println!("hunt {}: {}/{} grabbed (grab radius 30 mm; chance ~4%)",
-                    if signal { "signal-thread" } else { "on-hub fused " },
-                    wins, results.len());
-                for (i, r) in results.iter().enumerate() {
-                    println!("  r={:.2}R theta={:5.0} deg  {}  dir_err={:5.1} deg  pos_err={:5.0} mm  conf={:.2}  t={:.2}s escape={:.2}",
-                        positions[i].0, positions[i].1,
-                        if r.success { "GRAB" } else if r.outcome == 3 { "ESCAPED" } else { "miss" },
-                        r.dir_err_deg, r.pos_err_mm, r.conf, r.time_s, r.escape_progress);
-                }
-            }
-        }
-        "geometry" => {
-            // geometry sweep: dipole direction error vs silk length (D16)
-            let mut configs = Vec::new();
-            for &radials in &[16usize, 22, 28, 36] {
-                for &rings in &[12usize, 17, 22] {
-                    for &sector in &[false, true] {
-                        configs.push((radials, rings, sector));
-                    }
-                }
-            }
-            let mut results: Vec<GeometryResult> = std::thread::scope(|scope| {
-                let handles: Vec<_> = configs.iter().map(|&(radials, rings, sector)| {
-                    let p = &p;
-                    scope.spawn(move || geometry_cell(p, radials, rings, sector))
-                }).collect();
-                handles.into_iter().map(|h| h.join().unwrap()).collect()
-            });
-            results.sort_by(|a, b| a.silk_m.partial_cmp(&b.silk_m).unwrap());
-            let pareto = pareto_front(&results);
-            println!("geometry sweep: dipole median direction error (8 positions) vs total silk length");
-            println!(" radials rings sector  silk_m  radial_m spiral_m  med_err_deg mean_err_deg  pareto");
-            for (r, &par) in results.iter().zip(&pareto) {
-                println!("  {:5}  {:4}  {:5}  {:6.2}  {:7.2}  {:7.2}    {:7.1}     {:7.1}    {}",
-                    r.radials, r.rings, r.free_sector, r.silk_m,
-                    r.radial_silk_m, r.spiral_silk_m,
-                    r.median_dir_err_deg, r.mean_dir_err_deg,
-                    if par { "*" } else { "" });
-            }
-            let best = results.iter()
-                .min_by(|a, b| a.median_dir_err_deg.partial_cmp(&b.median_dir_err_deg).unwrap())
-                .unwrap();
-            let worst = results.iter()
-                .max_by(|a, b| a.median_dir_err_deg.partial_cmp(&b.median_dir_err_deg).unwrap())
-                .unwrap();
-            println!("best: {} radials x {} rings sector={} med err {:.1} deg at {:.2} m silk",
-                best.radials, best.rings, best.free_sector,
-                best.median_dir_err_deg, best.silk_m);
-            println!("worst: {} radials x {} rings sector={} med err {:.1} deg at {:.2} m silk",
-                worst.radials, worst.rings, worst.free_sector,
-                worst.median_dir_err_deg, worst.silk_m);
-            if let Some(cheap) = results.iter()
-                .filter(|r| r.median_dir_err_deg <= best.median_dir_err_deg + 5.0)
-                .min_by(|a, b| a.silk_m.partial_cmp(&b.silk_m).unwrap())
-            {
-                println!("cheapest within 5 deg of best: {}x{} sector={} {:.1} deg at {:.2} m silk",
-                    cheap.radials, cheap.rings, cheap.free_sector,
-                    cheap.median_dir_err_deg, cheap.silk_m);
-            }
-        }
-        "classify" => {
-            // rule-based source classification from leg signal (D17)
-            let verbose = args.iter().any(|a| a == "--verbose");
-            let cells: Vec<(u8, usize)> = (0..6u8)
-                .flat_map(|k| (0..3usize).map(move |v| (k, v)))
-                .collect();
-            let results: Vec<Classification> = std::thread::scope(|scope| {
-                let handles: Vec<_> = cells.iter().map(|&(k, v)| {
-                    let p = &p;
-                    scope.spawn(move || classify_cell(p, k, v))
-                }).collect();
-                handles.into_iter().map(|h| h.join().unwrap()).collect()
-            });
-            let mut matrix = [[0usize; 6]; 6];
-            let mut correct = 0;
-            for (i, c) in results.iter().enumerate() {
-                let true_id = cells[i].0 as usize;
-                matrix[true_id][c.kind_id as usize] += 1;
-                if c.kind_id as usize == true_id { correct += 1; }
-                if verbose {
-                    let f = &c.features;
-                    println!("true={:7} var={} pred={:7} conf={:.2} hp_rms={:7.2}um raw={:6.2}um peak={:5.0}Hz cent={:5.0} bw={:5.0} low={:.2} high={:.2} peakfrac={:.2} burst={:.2} crest={:.1} env={:.1}uN longpeak={:5.0}Hz/{:.2} longhp={:.2}uN envtrans={:.2}um",
-                        class_name(cells[i].0), cells[i].1, c.name, c.confidence,
-                        f.rms_un, f.raw_rms_um, f.peak_hz, f.centroid_hz, f.bandwidth_hz,
-                        f.low_frac, f.high_frac, f.peak_frac, f.burstiness,
-                        f.crest, f.env_long_un, f.long_peak_hz, f.long_peak_frac,
-                        f.long_hp_rms_un, f.env_trans_mean_um);
-                }
-            }
-            println!("classification accuracy {}/{} = {:.0}%",
-                correct, results.len(), 100.0 * correct as f64 / results.len() as f64);
-            println!("confusion (rows=true, cols=pred): silence prey buzz mate wind rain");
-            for k in 0..6u8 {
-                println!("  {:7} {:?}", class_name(k), matrix[k as usize]);
-            }
-        }
-        "glue" => {
-            // glue-droplet viscoelastic spiral: transfer vs frequency (D20)
-            println!("buzz transfer at 0.75R (80 mg source, 0.35 mN):");
-            println!(" freq_Hz  glue  env_trans_um  env_long_uN  trans_atten_dB_vs_30Hz");
-            let jobs: Vec<(bool, f64)> = [false, true].iter()
-                .flat_map(|&g| [30.0, 60.0, 120.0, 180.0, 240.0].iter()
-                    .map(move |&f| (g, f)))
-                .collect();
-            let rows: Vec<(f64, f64)> = std::thread::scope(|scope| {
-                let handles: Vec<_> = jobs.iter().map(|&(glue, freq)| {
-                    let p = &p;
-                    scope.spawn(move || buzz_transfer(p, freq, glue))
-                }).collect();
-                handles.into_iter().map(|h| h.join().unwrap()).collect()
-            });
-            for (i, &(glue, freq)) in jobs.iter().enumerate() {
-                let et30 = rows[if glue { 5 } else { 0 }].0;
-                let (et, el) = rows[i];
-                println!("  {:5.0}   {:5}   {:9.2}    {:8.2}     {:7.1}",
-                    freq, glue, et * 1e6, el * 1e6,
-                    -20.0 * (et / et30.max(1e-18)).log10());
-            }
-        }
+        "library" => library(&p),
+        "templates" => print_templates(&p),
+        "localize" => localize(&p, flag("--build")),
+        "bench" => bench(&p),
+        "scenario" => scenario(&p),
+        "legs" => legs(&p, &args),
+        "escape" => escape(&p, num(1, 1.2)),
+        "hunt" => hunt(&p),
+        "geometry" => geometry(&p),
+        "classify" => classify(&p, flag("--verbose")),
+        "glue" => glue(&p),
         _ => {
-            println!("spiderweb — orb web as a sensor network");
-            println!("usage: spiderweb <validate [--quick]|calibrate|localize|localize-template|templates|escape [mN]|hunt|geometry|classify [--verbose]|glue|bench|scenario|legs>");
-            println!("GUI:   spiderweb-gui  (serves the interactive lab on 127.0.0.1)");
+            println!("spiderweb — orb web as a sensor network\n");
+            println!("  validate [--quick]    physics and localisation anchors (exit 1 on failure)");
+            println!("  localize [--build]    estimator modes on an off-library grid, varied prey");
+            println!("  library               contrast-distance curves of the shipped library");
+            println!("  hunt                  turn-and-run hunts, on the hub and on a signal thread");
+            println!("  geometry              direction error against silk length");
+            println!("  classify [--verbose]  source classification confusion matrix");
+            println!("  glue                  leg transfer against frequency, glue on/off");
+            println!("  escape [mN]           strong prey: thread damage and escape");
+            println!("  legs <deg> <r/R> [key=value ...]   leg pattern for one prey position");
+            println!("  scenario              CSV time series for a struggling prey");
+            println!("  templates             regenerate src/templates_default.rs on stdout");
+            println!("  bench                 integration speed");
+            println!("\nspiderweb-gui serves the interactive lab on 127.0.0.1.");
         }
+    }
+}
+
+fn percentile(v: &[f64], q: f64) -> f64 {
+    let mut s = v.to_vec();
+    s.sort_by(f64::total_cmp);
+    s[((s.len() - 1) as f64 * q).round() as usize]
+}
+
+fn validate_cmd(p: &Params, full: bool) -> bool {
+    println!("Spider-web vibration lab v{} — validation anchors", env!("CARGO_PKG_VERSION"));
+    println!("web: {} radials, {} rings, R={:.0} mm, c_transverse={:.0} m/s, c_longitudinal={:.0} m/s, dt={:.2} us",
+        p.radials, p.rings, p.radius * 1000.0, p.c_transverse(), p.c_longitudinal(),
+        Sim::new(p.clone()).dt * 1e6);
+    let anchors = validate_inner(p, full);
+    for a in &anchors {
+        println!("[{}] {:46} {:10.5} {} {:9.5} {:4} ({})",
+            if a.pass() { "PASS" } else { "FAIL" }, a.name, a.model,
+            if a.upper_bound { "<=" } else { "~ " }, a.expected, a.unit, a.note);
+    }
+    let passed = anchors.iter().filter(|a| a.pass()).count();
+    println!("{}/{} anchors pass", passed, anchors.len());
+    passed == anchors.len()
+}
+
+fn library(p: &Params) {
+    println!("transverse contrast (strongest leg / geometric mean) by direction and distance");
+    print!("  deg ");
+    for rf in TEMPLATE_R {
+        print!("  {:3.0} mm", rf * p.radius * 1000.0);
+    }
+    println!();
+    let lib = default_templates();
+    for k in 0..TEMPLATE_DIRS {
+        print!("  {:3.0} ", lib[k].theta.to_degrees());
+        for i in 0..TEMPLATE_R.len() {
+            print!("  {:6.2}", contrast_of(&lib[i * TEMPLATE_DIRS + k].pattern));
+        }
+        println!();
+    }
+}
+
+fn print_templates(p: &Params) {
+    println!("// Generated by `spiderweb templates > src/templates_default.rs`: measured on the");
+    println!("// default web. Regenerate after any change to the physics or the defaults.");
+    println!();
+    println!("/// Library for the default web; rows are (theta, r / R, log10 leg pattern).");
+    println!("pub fn default_templates() -> Vec<Template> {{");
+    println!("    const T: [(f64, f64, [f64; 16]); {}] = [", template_grid().len());
+    for t in build_templates(p) {
+        let pat: Vec<String> = t.pattern.iter().map(|v| format!("{v:.3}")).collect();
+        println!("        ({:.6}, {:.2}, [{}]),", t.theta, t.r, pat.join(", "));
+    }
+    println!("    ];");
+    println!("    T.iter().map(|&(theta, r, pattern)| Template {{ theta, r, pattern }}).collect()");
+    println!("}}");
+}
+
+fn localize(p: &Params, build: bool) {
+    let templates = if build { build_templates(p) } else { default_templates() };
+    let libs: Vec<Library> = (0..3u8)
+        .map(|mode| Library { templates: templates.clone(), mode })
+        .collect();
+    // off the library grid in both direction and distance
+    let grid: Vec<(f64, f64)> = [0.39, 0.61, 0.82].iter()
+        .flat_map(|&rf| (0..12).map(move |k| (rf, k as f64 * PI / 6.0 + 0.12)))
+        .collect();
+    let std = standard_prey(0.0, 0.0);
+    let prey = [
+        ("standard prey (35 Hz, 0.35 mN, 80 mg)", std),
+        ("faster, weaker (50 Hz, 0.20 mN)", Source { freq: 50.0, force: 2.0e-4, ..std }),
+        ("lighter, slower (28 Hz, 40 mg)", Source { freq: 28.0, mass: 4.0e-5, ..std }),
+    ];
+    println!("{} positions; library: {} templates of the standard prey", grid.len(), templates.len());
+    for (name, src) in prey {
+        println!("{name}");
+        let res = par_map(&grid, |&(rf, a)| localize_source(p, &libs, src, rf * p.radius, a));
+        for (mode, label) in ["dipole", "template", "fused"].iter().enumerate() {
+            let dir: Vec<f64> = res.iter().map(|r| r[mode].dir_err_deg).collect();
+            let dst: Vec<f64> = res.iter().map(|r| r[mode].dist_err_m * 1e3).collect();
+            println!("  {label:9} direction median {:5.1} deg, p90 {:5.1}   distance median {:4.0} mm, p90 {:4.0}",
+                median(&dir), percentile(&dir, 0.9), median(&dst), percentile(&dst, 0.9));
+        }
+    }
+}
+
+fn bench(p: &Params) {
+    let t = Instant::now();
+    let mut sim = Sim::new(p.clone());
+    println!("build + static equilibrium: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+    sim.set_source_settled(standard_prey(0.65 * p.radius, 0.5));
+    let t = Instant::now();
+    sim.advance_sampled(0.2);
+    let el = t.elapsed().as_secs_f64();
+    println!("{} nodes, {} springs, dt={:.2} us; 0.2 s physics in {:.3} s ({:.2}x real time, {:.1} us/step)",
+        sim.n, sim.springs.len(), sim.dt * 1e6, el, 0.2 / el, el / (0.2 / sim.dt) * 1e6);
+}
+
+fn scenario(p: &Params) {
+    let mut sim = Sim::new(p.clone());
+    sim.set_source(Source { impact_v: 0.8, ..standard_prey(0.65 * p.radius, 0.5) });
+    println!("t,est_theta_deg,est_r_m,conf,max_z_mm,env_long_max_uN,env_trans_max_um");
+    for i in 1..=25 {
+        sim.advance_sampled(0.01);
+        let (th, r, conf, _) = sim.estimate();
+        let peak = |e: &[f64; 8]| e.iter().fold(0.0f64, |m, v| m.max(v.sqrt())) * 1e6;
+        println!("{:.2},{:.1},{:.3},{:.2},{:.2},{:.2},{:.1}",
+            i as f64 * 0.01, th.to_degrees(), r, conf,
+            sim.max_z() * 1e3, peak(&sim.env_long), peak(&sim.env_trans));
+    }
+}
+
+fn legs(p: &Params, args: &[String]) {
+    let ang: f64 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(30.0);
+    let rf: f64 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(0.65);
+    let mut p = p.clone();
+    let mut src = standard_prey(rf * p.radius, ang.to_radians());
+    let mut dur = 0.15;
+    for kv in args.iter().skip(3) {
+        let (k, v) = kv.split_once('=').unwrap_or((kv, "1"));
+        let Ok(v) = v.parse::<f64>() else {
+            eprintln!("ignored {kv}: not a number");
+            continue;
+        };
+        match k {
+            "gravity" => p.gravity = v > 0.5,
+            "spider_mg" => p.spider_mass = v * 1e-6,
+            "hub_damp" => p.hub_damp = v,
+            "sensor_mm" => p.sensor_radius = v * 1e-3,
+            "air" => p.air_drag = v,
+            "zeta_r" => p.zeta_radial = v,
+            "tension" => p.radial_tension = v * 1e-6,
+            "humidity" => p.humidity = v,
+            "signal" => { p.signal_thread = v > 0.5; p.free_sector = v > 0.5; }
+            "failure" => p.failure = v > 0.5,
+            "glue" => p.glue = v > 0.5,
+            "buzz" => src.kind = if v > 0.5 { SourceKind::Buzz } else { SourceKind::Prey },
+            "freq" => src.freq = v,
+            "force" => src.force = v * 1e-3,
+            "mass_mg" => src.mass = v * 1e-6,
+            "dur" => dur = v,
+            _ => eprintln!("ignored {kv}: unknown key"),
+        }
+    }
+    let mut sim = Sim::new(p.clone());
+    sim.set_source_settled(src);
+    sim.advance_sampled(dur);
+    for leg in 0..8 {
+        println!("leg {} angle {:7.1} radial {:2}  longitudinal {:9.3} uN  transverse {:8.2} um",
+            leg + 1, sim.sensor_angle[leg].to_degrees(), sim.leg_radial[leg],
+            sim.env_long[leg].sqrt() * 1e6, sim.env_trans[leg].sqrt() * 1e6);
+    }
+    let (tl, cl, tt, ct, contrast) = sim.cues();
+    println!("longitudinal dipole {:.1} deg ({:.2}), transverse dipole {:.1} deg ({:.2}), contrast {:.2}",
+        tl.to_degrees(), cl, tt.to_degrees(), ct, contrast);
+    let (th, r, conf, _) = sim.estimate();
+    println!("true {:.0} deg {:.0} mm; estimate {:.1} deg {:.0} mm, confidence {:.2}; slack radial segments {}",
+        ang, rf * p.radius * 1e3, th.to_degrees(), r * 1e3, conf, sim.slack_radials());
+}
+
+fn escape(p: &Params, force_mn: f64) {
+    let mut sim = Sim::new(p.clone());
+    sim.set_source(Source {
+        force: force_mn * 1e-3,
+        mass: 3.0e-4,
+        impact_v: 1.2,
+        ..standard_prey(0.65 * p.radius, 0.5)
+    });
+    for i in 1..=25 {
+        sim.advance_sampled(0.1);
+        let max_strain = sim.springs.iter().filter(|s| s.alive)
+            .map(|s| {
+                let (a, b) = (sim.pos[s.a], sim.pos[s.b]);
+                let l = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+                l / s.rest - 1.0
+            })
+            .fold(0.0, f64::max);
+        println!("t={:.1}s broken={:3} escape={:.2} escaped={} max_z={:.1}mm max_strain={:.2}",
+            i as f64 * 0.1, sim.broken_count, sim.escape_progress, sim.escaped,
+            sim.max_z() * 1e3, max_strain);
+        if sim.escaped {
+            break;
+        }
+    }
+}
+
+fn hunt(p: &Params) {
+    let positions: Vec<(f64, f64)> = [0.4, 0.6, 0.8].iter()
+        .flat_map(|&rf| (0..8).map(move |k| (rf, 25.0 + 45.0 * k as f64)))
+        .collect();
+    let jobs: Vec<(bool, f64, f64)> = [false, true].iter()
+        .flat_map(|&s| positions.iter().map(move |&(rf, deg)| (s, rf, deg)))
+        .collect();
+    let results = par_map(&jobs, |&(signal, rf, deg)|
+        hunt_test(p, rf * p.radius, deg.to_radians(), signal));
+    for (signal, half) in [(false, &results[..positions.len()]), (true, &results[positions.len()..])] {
+        let wins = half.iter().filter(|r| r.success).count();
+        println!("hunt {}: {}/{} grabbed (within 30 mm)",
+            if signal { "from the retreat, signal thread" } else { "from the hub" },
+            wins, half.len());
+        for (&(rf, deg), r) in positions.iter().zip(half) {
+            println!("  r={rf:.2}R theta={deg:3.0} deg  {}  dir_err={:5.1} deg  pos_err={:4.0} mm  conf={:.2}  t={:.2}s",
+                match r.outcome { 1 => "GRAB   ", 3 => "ESCAPED", _ => "miss   " },
+                r.dir_err_deg, r.pos_err_mm, r.conf, r.time_s);
+        }
+    }
+}
+
+fn geometry(p: &Params) {
+    let mut configs = Vec::new();
+    for radials in [16usize, 22, 28, 36] {
+        for rings in [12usize, 17, 22] {
+            for sector in [false, true] {
+                configs.push((radials, rings, sector));
+            }
+        }
+    }
+    let mut results = par_map(&configs, |&(radials, rings, sector)|
+        geometry_cell(p, radials, rings, sector));
+    results.sort_by(|a, b| a.silk_m.total_cmp(&b.silk_m));
+    let pareto = pareto_front(&results);
+    println!("dipole direction error (8 positions) against total silk length; * = Pareto-optimal");
+    println!("radials rings sector  silk_m  radial_m  spiral_m  median_deg  mean_deg");
+    for (r, &par) in results.iter().zip(&pareto) {
+        println!("{:7} {:5} {:6} {:7.2} {:9.2} {:9.2} {:11.1} {:9.1} {}",
+            r.radials, r.rings, if r.free_sector { "free" } else { "-" }, r.silk_m,
+            r.radial_silk_m, r.spiral_silk_m, r.median_dir_err_deg, r.mean_dir_err_deg,
+            if par { "*" } else { "" });
+    }
+}
+
+fn classify(p: &Params, verbose: bool) {
+    let cells: Vec<(u8, usize)> = (0..6u8)
+        .flat_map(|k| (0..CLASS_VARIANTS).map(move |v| (k, v)))
+        .collect();
+    let results = par_map(&cells, |&(k, v)| classify_cell(p, k, v));
+    if verbose {
+        for (&(k, v), c) in cells.iter().zip(&results) {
+            let f = &c.features;
+            println!("{:7} v{} -> {:7} raw={:7.2} hp={:7.2}um peak={:4.0}Hz/{:.2} cent={:4.0} bw={:4.0} low={:.2} high={:.2} burst={:.2} crest={:4.1} | long hp={:6.2}uN peak={:4.0}Hz/{:.2} | env L={:6.2}uN T={:6.2}um",
+                class_name(k), v, c.name, f.raw_rms_um, f.hp_rms_um, f.peak_hz, f.peak_frac,
+                f.centroid_hz, f.bandwidth_hz, f.low_frac, f.high_frac, f.burstiness, f.crest,
+                f.long_hp_rms_un, f.long_peak_hz, f.long_peak_frac, f.env_long_un, f.env_trans_um);
+        }
+    }
+    for (label, tuning) in [("threshold-setting variants", true), ("held-out variants", false)] {
+        let mut matrix = [[0usize; 6]; 6];
+        for (&(k, v), c) in cells.iter().zip(&results) {
+            if (v < CLASS_TUNING_VARIANTS) == tuning {
+                matrix[k as usize][c.kind_id as usize] += 1;
+            }
+        }
+        let correct: usize = (0..6).map(|k| matrix[k][k]).sum();
+        let total: usize = matrix.iter().flatten().sum();
+        println!("{label}: {correct}/{total}");
+        println!("  true \\ predicted  silence prey buzz mate wind rain");
+        for k in 0..6u8 {
+            println!("  {:7}          {:?}", class_name(k), matrix[k as usize]);
+        }
+    }
+}
+
+fn glue(p: &Params) {
+    println!("buzz at 0.75 R (80 mg, 0.35 mN); legs: RMS over eight");
+    println!(" glue  freq_Hz  source_um  legs_um  legs/source  tension_uN");
+    let jobs: Vec<(bool, f64)> = [false, true].iter()
+        .flat_map(|&g| [30.0, 60.0, 120.0, 180.0, 240.0].iter().map(move |&f| (g, f)))
+        .collect();
+    let rows = par_map(&jobs, |&(glue, freq)| buzz_transfer(p, freq, glue));
+    for (&(glue, freq), t) in jobs.iter().zip(&rows) {
+        println!("{:>5} {:8.0} {:10.3} {:8.3} {:12.4} {:11.4}",
+            if glue { "on" } else { "off" }, freq, t.source_um, t.legs_um, t.ratio(), t.legs_un);
     }
 }

@@ -1,5 +1,8 @@
 # Decision log
 
+Entries are kept as written. D21–D27 (v0.4.0) replace parts of D2, D4–D11,
+D16–D18 and D20, whose measured numbers came from a web that had not settled.
+
 - **D1 — One Rust core, three surfaces.** Zero external crates; the same
   `src/lib.rs` compiles to the CLI, the Windows GUI executable (which
   serves the single-file WASM lab on 127.0.0.1) and the browser space.
@@ -106,3 +109,29 @@
   shift at the standard prey is small (see PHYSICS.md); the shipped
   calibration/templates were regenerated with it on, and the toggle
   recovers the v0.2 spiral exactly.
+- **D21 — The rest state is solved, not waited for (replaces the 7 ms
+  settle).** The web needs about a second to sag under the spider, so every
+  earlier calibration, template, threshold and sweep measured that drift:
+  legs read up to 24 µN in silence. Dynamic relaxation now finds equilibrium
+  in about 60 ms, and experiments also settle the prey first.
+- **D22 — Threads cannot push, and the spider weighs 0.3 g (replaces D6).**
+  At 0.8 g the weight nearly equalled the total prestress. Thirty-five radial
+  segments were in compression, which silk cannot carry. At 0.3 g none go
+  slack; the slider still allows a heavy spider.
+- **D23 — Contrast instead of the transverse/longitudinal ratio, and a denser
+  library instead of calibration (replaces D8, D9 and part of D11).** The
+  ratio is not monotone with distance. The library has 24 × 4 patterns.
+  Localisation is tested only at positions off that grid.
+- **D24 — Aerodynamic drag per thread.** One damping rate for every node was
+  about 100 times too weak for silk and too strong for bodies.
+- **D25 — FFT instead of 48 log-spaced probes (updates D17).** Tones between
+  probes were missed: a 150 Hz buzz showed as 71 Hz. Half of the recognition
+  grid is now held out from threshold setting.
+- **D26 — Glue does not filter high frequencies (corrects D20).** The fall
+  with frequency reported there was the fly's own inertia. Divided by the
+  motion at the source, transfer is flat and the same with glue off.
+- **D27 — Browser experiments run in workers.** Cells are independent, so a
+  pool of workers, each with its own WASM instance, runs them while the web
+  keeps moving. The page falls back to the main thread where workers are
+  blocked. Scenario format v2 adds spider mass, spiral turns, landing speed
+  and colour mode; v1 links and files still open.
